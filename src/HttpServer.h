@@ -18,5 +18,12 @@
 @property (nonatomic, copy) NSTimeInterval (^frameAgeCheck)(void);
 /// 运行时切换麦克风音频开关（由 main 注入到 CameraCapture）。
 @property (nonatomic, copy) void (^audioOnSetter)(BOOL on);
+/// 运行时切换分辨率档位。
+@property (nonatomic, copy) void (^qualitySetter)(NSString *quality);
+/// 运行时设置变焦系数。
+@property (nonatomic, copy) void (^zoomSetter)(CGFloat zoom);
+/// 回读当前变焦 / 最大变焦。
+@property (nonatomic, copy) CGFloat (^zoomRead)(void);
+@property (nonatomic, copy) CGFloat (^maxZoomRead)(void);
 
 @end

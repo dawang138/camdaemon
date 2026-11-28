@@ -37,6 +37,7 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL sessionBuilt;
 @property (nonatomic, assign) NSUInteger retryCount;
 @property (nonatomic, assign) NSTimeInterval lastRebuildMono;
+@property (nonatomic, assign) NSTimeInterval lastEncodeMono;
 @end
 
 @implementation CameraCapture
@@ -99,7 +100,11 @@ static NSTimeInterval MonoNow(void) {
     return MonoNow() - f.monotonic;
 }
 
-- (BOOL)isStale { return [self frameAge] > _config.staleThreshold; }
+- (BOOL)isStale {
+    // 尚未出过首帧（启动窗口期）不判陈旧，避免新会话刚建、无帧时被自愈逻辑反复重建。
+    if (!_gotFrame) return NO;
+    return [self frameAge] > _config.staleThreshold;
+}
 
 - (void)setAudioOn:(BOOL)on {
     [Config setAudioOn:on];
@@ -308,26 +313,33 @@ static NSTimeInterval MonoNow(void) {
         return;
     }
 
-    CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!pixelBuffer) return;
+    @autoreleasepool {
+        CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+        if (!pixelBuffer) return;
 
-    if (!_gotFrame) {
-        _gotFrame = YES;
-        SBDebug(@"[camdaemon] 首帧到达: %zux%zu",
-              CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
+        // 节流到约 15fps：丢弃摄像头回调中多余的帧，降低 SB 进程编码与内存压力。
+        NSTimeInterval nowMono = MonoNow();
+        if (nowMono - _lastEncodeMono < 0.06) return;
+        _lastEncodeMono = nowMono;
+
+        if (!_gotFrame) {
+            _gotFrame = YES;
+            SBDebug(@"[camdaemon] 首帧到达: %zux%zu",
+                  CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
+        }
+
+        NSData *jpeg = [self encodeJpeg:pixelBuffer
+                                quality:_config.snapshotJpegQuality
+                                maxWidth:_config.snapshotMaxWidth];
+        if (!jpeg) return;
+
+        Frame *frame = [[Frame alloc] init];
+        frame.jpeg = jpeg;
+        frame.width = (int)CVPixelBufferGetWidth(pixelBuffer);
+        frame.height = (int)CVPixelBufferGetHeight(pixelBuffer);
+        frame.capturedAt = [NSDate date];
+        [_store setFrame:frame];
     }
-
-    NSData *jpeg = [self encodeJpeg:pixelBuffer
-                            quality:_config.snapshotJpegQuality
-                            maxWidth:_config.snapshotMaxWidth];
-    if (!jpeg) return;
-
-    Frame *frame = [[Frame alloc] init];
-    frame.jpeg = jpeg;
-    frame.width = (int)CVPixelBufferGetWidth(pixelBuffer);
-    frame.height = (int)CVPixelBufferGetHeight(pixelBuffer);
-    frame.capturedAt = [NSDate date];
-    [_store setFrame:frame];
 }
 
 #pragma mark - 音频 PCM 转换
@@ -335,6 +347,7 @@ static NSTimeInterval MonoNow(void) {
 // 将音频样本缓冲转成目标采样率、单声道、S16 PCM；写进 AudioStore。
 - (void)handleAudioSampleBuffer:(CMSampleBufferRef)sb {
     if (!_audioStore) return;
+    @autoreleasepool {
     CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sb);
     if (!fmt) return;
     const AudioStreamBasicDescription *asbd = CMAudioFormatDescriptionGetStreamBasicDescription((CMAudioFormatDescriptionRef)fmt);
@@ -404,6 +417,7 @@ static NSTimeInterval MonoNow(void) {
 
     if (pcm.length > 0) {
         [_audioStore setPcmData:pcm sampleRate:targetRate channels:1 bits:16];
+    }
     }
 }
 

@@ -12,6 +12,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UIKit/UIKit.h>
 #import <time.h>
+#import <math.h>
 #import <string.h>
 
 static NSTimeInterval MonoNow(void) {
@@ -41,6 +42,7 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSTimeInterval lastEncodeMono;
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;
+@property (nonatomic, assign) CGFloat curZoom;
 @end
 
 @implementation CameraCapture
@@ -53,6 +55,7 @@ static NSTimeInterval MonoNow(void) {
         _audioStore = audioStore;
         _curAudioOn = config.audioOn;
         _curQuality = [config.quality copy];
+        _curZoom = config.zoomFactor;
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(sessionStarted:)
                        name:AVCaptureSessionDidStartRunningNotification object:nil];
@@ -293,6 +296,8 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)setZoomFactor:(CGFloat)zoom {
+    if (fabs(_curZoom - zoom) < 0.001) return;   // 倍数未变，避免重复锁定设备
+    _curZoom = zoom;
     [Config setZoomFactor:zoom];
     dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{ [self applyZoom]; });
 }

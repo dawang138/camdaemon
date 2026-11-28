@@ -25,6 +25,8 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, strong) AudioStore *audioStore;
 @property (nonatomic, strong) AVCaptureSession *session;
 @property (nonatomic, strong) AVCaptureDeviceInput *input;
+@property (nonatomic, weak) AVCaptureDevice *videoDevice;
+@property (nonatomic, assign) CGFloat maxZoom;
 @property (nonatomic, strong) AVCaptureVideoDataOutput *output;
 @property (nonatomic, strong) AVCaptureDeviceInput *audioInput;
 @property (nonatomic, strong) AVCaptureAudioDataOutput *audioOutput;
@@ -194,13 +196,18 @@ static NSTimeInterval MonoNow(void) {
     _audioOutput = nil;
 
     _session = [[AVCaptureSession alloc] init];
-    _session.sessionPreset = _config.sessionPreset;
+    NSString *preset = [Config presetForQuality:_config.quality];
+    if ([_session canSetSessionPreset:preset]) _session.sessionPreset = preset;
+    else _session.sessionPreset = _config.sessionPreset;
 
     AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
     if (!device) return NO;
-    SBDebug(@"[camdaemon] device: position=%ld uniqueID=%@ name=%@ activeFormat=%@",
+    _videoDevice = device;
+    _maxZoom = device.maxAvailableVideoZoomFactor;
+    SBDebug(@"[camdaemon] device: position=%ld uniqueID=%@ name=%@ activeFormat=%@ quality=%@ preset=%@ maxZoom=%.2f",
           (long)device.position, device.uniqueID, device.localizedName,
-          device.activeFormat.formatDescription != nil ? @"yes" : @"no");
+          device.activeFormat.formatDescription != nil ? @"yes" : @"no",
+          _config.quality, _session.sessionPreset, _maxZoom);
 
     _input = [AVCaptureDeviceInput deviceInputWithDevice:device error:NULL];
     if (!_input) return NO;
@@ -242,9 +249,42 @@ static NSTimeInterval MonoNow(void) {
     SBDebug(@"[camdaemon] session inputs=%lu outputs=%lu",
           (unsigned long)_session.inputs.count, (unsigned long)_session.outputs.count);
 
+    [self applyZoom];
     _sessionBuilt = YES;
     return YES;
 }
+
+- (void)applyZoom {
+    AVCaptureDevice *d = _videoDevice;
+    if (!d) return;
+    CGFloat lo = d.minAvailableVideoZoomFactor;
+    CGFloat hi = d.maxAvailableVideoZoomFactor;
+    CGFloat z = MAX(lo, MIN(hi, _config.zoomFactor));
+    NSError *err = nil;
+    if ([d lockForConfiguration:&err]) {
+        d.videoZoomFactor = z;
+        [d unlockForConfiguration];
+        SBDebug(@"[camdaemon] zoom=%.2f (range %.2f~%.2f)", z, lo, hi);
+    } else {
+        SBDebug(@"[camdaemon] 变焦锁定失败: %@", err.localizedDescription);
+    }
+}
+
+- (void)setQuality:(NSString *)quality {
+    if (!quality.length) return;
+    [Config setQuality:quality];
+    SBDebug(@"[camdaemon] 分辨率档位 -> %@（重建会话）", quality);
+    if (!_delegateQueue) { [self rebuildSession]; return; }
+    dispatch_async(_delegateQueue, ^{ [self rebuildSession]; });
+}
+
+- (void)setZoomFactor:(CGFloat)zoom {
+    [Config setZoomFactor:zoom];
+    dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{ [self applyZoom]; });
+}
+
+- (CGFloat)currentZoomFactor { return _videoDevice ? _videoDevice.videoZoomFactor : _config.zoomFactor; }
+- (CGFloat)maxZoomFactor { return _maxZoom > 0 ? _maxZoom : 5.0; }
 
 - (void)stop {
     if (_retryTimer) { dispatch_source_cancel(_retryTimer); _retryTimer = nil; }

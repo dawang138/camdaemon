@@ -260,7 +260,7 @@ static NSString *const kBoundary = @"camdaemonframe";
             ssize_t s3 = send(fd, "\r\n", 2, 0);
             if (s1 <= 0 || s2 <= 0 || s3 <= 0) break;
         }
-        usleep(66000);  // 约 15 fps
+        usleep(100000);  // 约 10 fps，降低推送与编码压力
     }
 }
 

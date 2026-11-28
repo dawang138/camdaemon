@@ -3,6 +3,7 @@
 #import <dlfcn.h>
 #import <unistd.h>
 #import <string.h>
+#import <signal.h>
 
 #import "Config.h"
 #import "FrameStore.h"
@@ -22,6 +23,11 @@ static BOOL          g_inited = NO;
 // 同一进程内 constructor 可能被加载通道重复调用，防重入：第二次直接返回。
 __attribute__((constructor))
 static void CamDaemonSBInit(void) {
+    // 关键：HTTP 线程往已断开/重置的 socket 写数据时，内核默认向进程投递 SIGPIPE，
+    // 默认动作是直接终止整个 SpringBoard（表现为短暂黑屏又亮屏、无崩溃栈、无 jetsam）。
+    // 进程级忽略 SIGPIPE，send 失败仅返回 EPIPE，由各写循环自行断开退出。
+    signal(SIGPIPE, SIG_IGN);
+
     Dl_info info;
     dladdr((const void *)&CamDaemonSBInit, &info);
     const char *selfImage = NULL;

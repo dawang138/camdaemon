@@ -1,4 +1,5 @@
 #import "Config.h"
+#import <AVFoundation/AVFoundation.h>
 
 static NSUserDefaults *suiteDefaults(void) {
     static NSUserDefaults *ud;
@@ -52,9 +53,33 @@ static BOOL envBool(NSString *key, BOOL fallback) {
 }
 - (NSTimeInterval)staleThreshold { return envFloat(@"CAM_STALE_SECS", 8.0); }
 - (int)audioSampleRate { return envInt(@"CAM_AUDIO_RATE", 16000); }
+- (NSString *)quality {
+    NSUserDefaults *ud = suiteDefaults();
+    NSString *q = [ud stringForKey:@"quality"];
+    if (q.length) return q;
+    return envStr(@"CAM_QUALITY", @"720");
+}
+- (CGFloat)zoomFactor {
+    NSUserDefaults *ud = suiteDefaults();
+    if ([ud objectForKey:@"zoomFactor"] != nil) return [ud doubleForKey:@"zoomFactor"];
+    return envFloat(@"CAM_ZOOM", 1.0);
+}
+
++ (NSString *)presetForQuality:(NSString *)quality {
+    if ([quality isEqualToString:@"480"])   return AVCaptureSessionPreset640x480;
+    if ([quality isEqualToString:@"1080"]) return AVCaptureSessionPreset1920x1080;
+    if ([quality isEqualToString:@"photo"]) return AVCaptureSessionPresetPhoto;
+    return AVCaptureSessionPreset1280x720;
+}
 
 + (void)setAudioOn:(BOOL)on {
     [suiteDefaults() setBool:on forKey:@"audioOn"];
+}
++ (void)setQuality:(NSString *)quality {
+    if (quality.length) [suiteDefaults() setObject:quality forKey:@"quality"];
+}
++ (void)setZoomFactor:(CGFloat)zoom {
+    [suiteDefaults() setDouble:zoom forKey:@"zoomFactor"];
 }
 
 @end

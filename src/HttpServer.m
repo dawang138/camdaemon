@@ -147,6 +147,9 @@ static NSString *const kBoundary = @"camdaemonframe";
             @"cameraAvailable": @YES,
             @"width": @(f.width),
             @"height": @(f.height),
+            @"quality": _config.quality,
+            @"zoom": @(self.zoomRead ? self.zoomRead() : 1.0),
+            @"maxZoom": @(self.maxZoomRead ? self.maxZoomRead() : 5.0),
             @"lastFrameAt": [self isoDate:f.capturedAt] ?: [NSNull null],
             @"frameAgeSeconds": @(isfinite(age) ? round(age * 10) / 10 : -1),
             @"stale": @(stale)
@@ -172,7 +175,7 @@ static NSString *const kBoundary = @"camdaemonframe";
     NSDictionary *json = @{
         @"mjpeg": @YES, @"rtsp": @NO, @"snapshot": @YES,
         @"audio": @(_config.audioOn), @"audioCodec": @"pcm-s16-mono",
-        @"torch": @NO, @"zoom": @NO, @"focus": @NO,
+        @"torch": @NO, @"zoom": @YES, @"focus": @NO,
         @"streamQualities": @[@"low", @"medium", @"high"],
         @"snapshotQualities": @[@"standard", @"high"]
     };
@@ -180,7 +183,7 @@ static NSString *const kBoundary = @"camdaemonframe";
     [self sendStatus:200 reason:@"OK" contentType:@"application/json" body:body fd:fd];
 }
 
-// POST /config：body JSON {"audioOn": true|false}，运行时切换麦克风采集。
+// POST /config：body JSON 可含 audioOn / quality / zoom，运行时切换对应项。
 - (void)writeConfig:(int)fd bodyBuffer:(const char *)buf length:(ssize_t)n {
     NSDictionary *json = nil;
     NSString *req = [[NSString alloc] initWithBytes:buf length:(size_t)n encoding:NSUTF8StringEncoding];
@@ -191,14 +194,37 @@ static NSString *const kBoundary = @"camdaemonframe";
             json = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
         }
     }
-    if (!json || json[@"audioOn"] == nil) {
-        NSData *err = [@"{\"error\":\"missing audioOn\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL hasAudio  = json[@"audioOn"]  != nil;
+    BOOL hasQuality = json[@"quality"] != nil;
+    BOOL hasZoom   = json[@"zoom"]    != nil;
+    if (!json || (!hasAudio && !hasQuality && !hasZoom)) {
+        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom\"}" dataUsingEncoding:NSUTF8StringEncoding];
         [self sendStatus:400 reason:@"Bad Request" contentType:@"application/json" body:err fd:fd];
         return;
     }
-    BOOL on = [json[@"audioOn"] boolValue];
-    if (self.audioOnSetter) self.audioOnSetter(on);
-    NSDictionary *resp = @{ @"audioOn": @(on) };
+
+    BOOL on = _config.audioOn;
+    NSString *quality = _config.quality;
+    CGFloat zoom = self.zoomRead ? self.zoomRead() : _config.zoomFactor;
+
+    if (hasAudio) {
+        on = [json[@"audioOn"] boolValue];
+        if (self.audioOnSetter) self.audioOnSetter(on);
+    }
+    if (hasQuality) {
+        quality = [json[@"quality"] isKindOfClass:[NSString class]] ? json[@"quality"] : [json[@"quality"] description];
+        if (self.qualitySetter) self.qualitySetter(quality);
+    }
+    if (hasZoom) {
+        zoom = [json[@"zoom"] doubleValue];
+        if (self.zoomSetter) self.zoomSetter(zoom);
+    }
+
+    NSDictionary *resp = @{
+        @"audioOn": @(on),
+        @"quality": quality ?: @"720",
+        @"zoom": @(zoom)
+    };
     NSData *respBody = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];
     [self sendStatus:200 reason:@"OK" contentType:@"application/json" body:respBody fd:fd];
 }

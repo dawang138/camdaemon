@@ -9,6 +9,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
 #import <UIKit/UIKit.h>
 #import <time.h>
 #import <string.h>
@@ -325,9 +326,9 @@ static NSTimeInterval MonoNow(void) {
         CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
         if (!pixelBuffer) return;
 
-        // 节流到约 15fps：丢弃摄像头回调中多余的帧，降低 SB 进程编码与内存压力。
+        // 节流到约 10fps：丢弃摄像头回调中多余的帧，降低 SB 进程编码与内存压力。
         NSTimeInterval nowMono = MonoNow();
-        if (nowMono - _lastEncodeMono < 0.06) return;
+        if (nowMono - _lastEncodeMono < 0.10) return;
         _lastEncodeMono = nowMono;
 
         if (!_gotFrame) {
@@ -337,8 +338,8 @@ static NSTimeInterval MonoNow(void) {
         }
 
         NSData *jpeg = [self encodeJpeg:pixelBuffer
-                                quality:_config.snapshotJpegQuality
-                                maxWidth:_config.snapshotMaxWidth];
+                                quality:_config.streamJpegQuality
+                                maxWidth:_config.streamMaxWidth];
         if (!jpeg) return;
 
         Frame *frame = [[Frame alloc] init];
@@ -488,8 +489,18 @@ static NSTimeInterval MonoNow(void) {
         }
     }
 
-    UIImage *image = [UIImage imageWithCGImage:outputImage];
-    NSData *data = UIImageJPEGRepresentation(image, q);
+    // 直接用 CoreGraphics ImageIO 编码 JPEG（后台线程安全），不经 UIKit UIImage。
+    NSMutableData *data = [NSMutableData data];
+    NSData *result = nil;
+    CGImageDestinationRef dest = CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
+    if (dest) {
+        NSDictionary *props = @{(id)kCGImageDestinationLossyCompressionQuality: @(q)};
+        CGImageDestinationAddImage(dest, outputImage, (__bridge CFDictionaryRef)props);
+        CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+        result = data;
+    }
 
     if (dstContext) {
         CGContextRelease(dstContext);
@@ -498,7 +509,7 @@ static NSTimeInterval MonoNow(void) {
     if (sourceImage) CGImageRelease(sourceImage);
     CGColorSpaceRelease(colorSpace);
     CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
-    return data;
+    return result;
 }
 
 @end

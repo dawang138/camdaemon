@@ -41,9 +41,9 @@ static BOOL envBool(NSString *key, BOOL fallback) {
 - (NSString *)listenHost { return envStr(@"CAM_HOST", @"0.0.0.0"); }
 - (int)listenPort { return envInt(@"CAM_PORT", 8090); }
 - (NSString *)sessionPreset { return envStr(@"CAM_PRESET", @"AVCaptureSessionPreset1280x720"); }
-- (CGFloat)streamJpegQuality { return envFloat(@"CAM_STREAM_Q", 0.6); }
+- (CGFloat)streamJpegQuality { return envFloat(@"CAM_STREAM_Q", 0.55); }
 - (CGFloat)snapshotJpegQuality { return envFloat(@"CAM_SNAP_Q", 0.92); }
-- (int)streamMaxWidth { return envInt(@"CAM_STREAM_W", 960); }
+- (int)streamMaxWidth { return envInt(@"CAM_STREAM_W", 640); }
 - (int)snapshotMaxWidth { return envInt(@"CAM_SNAP_W", 1920); }
 - (BOOL)verboseLog { return envBool(@"CAM_VERBOSE", YES); }
 - (BOOL)audioOn {

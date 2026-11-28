@@ -38,6 +38,8 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSUInteger retryCount;
 @property (nonatomic, assign) NSTimeInterval lastRebuildMono;
 @property (nonatomic, assign) NSTimeInterval lastEncodeMono;
+@property (nonatomic, assign) BOOL curAudioOn;
+@property (nonatomic, copy) NSString *curQuality;
 @end
 
 @implementation CameraCapture
@@ -48,6 +50,8 @@ static NSTimeInterval MonoNow(void) {
         _config = config;
         _store = store;
         _audioStore = audioStore;
+        _curAudioOn = config.audioOn;
+        _curQuality = [config.quality copy];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(sessionStarted:)
                        name:AVCaptureSessionDidStartRunningNotification object:nil];
@@ -107,6 +111,8 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)setAudioOn:(BOOL)on {
+    if (_curAudioOn == on) return;   // 值未变，避免重复重建会话
+    _curAudioOn = on;
     [Config setAudioOn:on];
     SBDebug(@"[camdaemon] 音频开关切换 -> %d（重建会话挂/卸麦克风）", (int)on);
     if (!on) [_audioStore clear];
@@ -277,6 +283,8 @@ static NSTimeInterval MonoNow(void) {
 
 - (void)setQuality:(NSString *)quality {
     if (!quality.length) return;
+    if ([_curQuality isEqualToString:quality]) return;   // 档位未变，避免重复重建会话
+    _curQuality = [quality copy];
     [Config setQuality:quality];
     SBDebug(@"[camdaemon] 分辨率档位 -> %@（重建会话）", quality);
     if (!_delegateQueue) { [self rebuildSession]; return; }

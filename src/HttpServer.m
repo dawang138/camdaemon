@@ -10,6 +10,13 @@
 #import <errno.h>
 #import <string.h>
 
+#ifndef SO_NOSIGPIPE
+#define SO_NOSIGPIPE 1024
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 static NSString *const kBoundary = @"camdaemonframe";
 
 @interface HttpServer ()
@@ -81,6 +88,8 @@ static NSString *const kBoundary = @"camdaemonframe";
 }
 
 - (void)handleClient:(int)cfd {
+    int nosig = 1;
+    setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
     char buf[4096];
     ssize_t n = recv(cfd, buf, sizeof(buf) - 1, 0);
     if (n <= 0) { close(cfd); return; }
@@ -122,8 +131,8 @@ static NSString *const kBoundary = @"camdaemonframe";
     [head appendString:@"Access-Control-Allow-Origin: *\r\n"];
     [head appendString:@"Connection: close\r\n\r\n"];
     NSData *headData = [head dataUsingEncoding:NSUTF8StringEncoding];
-    send(fd, headData.bytes, headData.length, 0);
-    if (body.length) send(fd, body.bytes, body.length, 0);
+    send(fd, headData.bytes, headData.length, MSG_NOSIGNAL);
+    if (body.length) send(fd, body.bytes, body.length, MSG_NOSIGNAL);
 }
 
 - (NSString *)isoDate:(NSDate *)date {
@@ -255,9 +264,9 @@ static NSString *const kBoundary = @"camdaemonframe";
             NSString *part = [NSString stringWithFormat:@"--%@\r\nContent-Type: image/jpeg\r\nContent-Length: %lu\r\n\r\n",
                              kBoundary, (unsigned long)f.jpeg.length];
             NSData *partData = [part dataUsingEncoding:NSUTF8StringEncoding];
-            ssize_t s1 = send(fd, partData.bytes, partData.length, 0);
-            ssize_t s2 = send(fd, f.jpeg.bytes, f.jpeg.length, 0);
-            ssize_t s3 = send(fd, "\r\n", 2, 0);
+            ssize_t s1 = send(fd, partData.bytes, partData.length, MSG_NOSIGNAL);
+            ssize_t s2 = send(fd, f.jpeg.bytes, f.jpeg.length, MSG_NOSIGNAL);
+            ssize_t s3 = send(fd, "\r\n", 2, MSG_NOSIGNAL);
             if (s1 <= 0 || s2 <= 0 || s3 <= 0) break;
         }
         usleep(100000);  // 约 10 fps，降低推送与编码压力
@@ -296,7 +305,7 @@ static NSString *const kBoundary = @"camdaemonframe";
             [frame appendBytes:&len length:4];
             [frame appendData:chunk.data];
 
-            ssize_t s = send(fd, frame.bytes, frame.length, 0);
+            ssize_t s = send(fd, frame.bytes, frame.length, MSG_NOSIGNAL);
             if (s <= 0) break;
         }
         usleep(20000);

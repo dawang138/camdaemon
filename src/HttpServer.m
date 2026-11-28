@@ -94,6 +94,9 @@ static NSString *const kBoundary = @"camdaemonframe";
     }
 
     NSString *p = [NSString stringWithUTF8String:path];
+    // 剥掉 "?" 后的查询串，使 /stream?t=... 仍匹配 /stream（兼容缓存破坏参数）。
+    NSRange q = [p rangeOfString:@"?"];
+    if (q.location != NSNotFound) p = [p substringToIndex:q.location];
     NSString *m = [NSString stringWithUTF8String:method];
 
     if ([m isEqualToString:@"POST"] && [p isEqualToString:@"/config"]) {

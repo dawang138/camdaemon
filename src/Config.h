@@ -26,10 +26,21 @@
 @property (nonatomic, assign, readonly) NSTimeInterval staleThreshold;
 /// 音频输出采样率（Hz）。
 @property (nonatomic, assign, readonly) int audioSampleRate;
+/// 采集分辨率档位：480 / 720 / 1080 / photo。
+@property (nonatomic, copy, readonly) NSString *quality;
+/// 手机端变焦系数（1.0 为主摄原始视角，数码裁切）。
+@property (nonatomic, assign, readonly) CGFloat zoomFactor;
 
 + (instancetype)defaultConfig;
 
+/// 档位 -> AVCaptureSessionPreset 映射。
++ (NSString *)presetForQuality:(NSString *)quality;
+
 /// 持久化麦克风音频开关（写入共享 defaults 套件，启动与运行时都读取）。
 + (void)setAudioOn:(BOOL)on;
+/// 持久化采集分辨率档位。
++ (void)setQuality:(NSString *)quality;
+/// 持久化变焦系数。
++ (void)setZoomFactor:(CGFloat)zoom;
 
 @end

@@ -93,4 +93,12 @@
     if (self.onRequestKeyFrame) self.onRequestKeyFrame();
 }
 
+- (void)resetParameters {
+    dispatch_sync(_queue, ^{
+        _sps = nil;
+        _pps = nil;
+        _latestVideo = nil;
+    });
+}
+
 @end

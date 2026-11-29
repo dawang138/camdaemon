@@ -59,7 +59,6 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;
 @property (nonatomic, assign) CGFloat curZoom;
-@property (nonatomic, assign) int curFps;
 @property (nonatomic, strong) NSLock *statsLock;
 @property (nonatomic, assign) NSUInteger capCount;
 @property (nonatomic, assign) NSTimeInterval capWindowStart;
@@ -71,6 +70,8 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL occupied;
 @property (nonatomic, assign) NSTimeInterval occupiedSince;
 @property (nonatomic, assign) NSUInteger occupiedAttempts;
+/// 上次试探重建会话的时刻（单调时钟），用于判定"重建后短时内又被占用"。
+@property (nonatomic, assign) NSTimeInterval occupiedRebuildAt;
 @end
 
 @implementation CameraCapture
@@ -86,7 +87,6 @@ static NSTimeInterval MonoNow(void) {
         _curAudioOn = config.audioOn;
         _curQuality = [config.quality copy];
         _curZoom = config.zoomFactor;
-        _curFps = MAX(1, config.videoFps);
         _encodeQueue = dispatch_queue_create("com.local.camdaemon.encode", DISPATCH_QUEUE_SERIAL);
         _jpegQueue = dispatch_queue_create("com.local.camdaemon.jpeg", DISPATCH_QUEUE_SERIAL);
         _pendingLock = [[NSLock alloc] init];
@@ -143,7 +143,7 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)sessionInterruptionEnded:(NSNotification *)note {
-    SBDebug(@"[camdaemon] InterruptionEnded，延迟恢复推流");
+    SBDebug(@"[camdaemon] InterruptionEnded，延迟试探恢复推流");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    _delegateQueue, ^{ [self exitOccupied]; });
 }
@@ -151,10 +151,14 @@ static NSTimeInterval MonoNow(void) {
 // 进入占用让位态：停会话、释放设备、清编码器与参数集，停止出帧；最后一帧由对端保留。
 - (void)enterOccupied:(NSString *)reason {
     if (_occupied) return;
+    NSTimeInterval now = MonoNow();
+    // 试探重建后 3 秒内又被占：设备仍在前台相机手里，属"重建后再被占用"，
+    // 退避计数保留并继续拉长间隔，避免高频重建会话反复抢占前台相机。
+    BOOL reoccupied = (now - _occupiedRebuildAt) < 3.0;
     _occupied = YES;
-    _occupiedSince = MonoNow();
-    // 保留连续失败计数，供渐进退避；成功出帧后在采集回调里清零。
-    SBDebug(@"[camdaemon] 摄像头让位：%@", reason);
+    _occupiedSince = now;
+    SBDebug(@"[camdaemon] 摄像头让位：%@%@", reason,
+            reoccupied ? @"（重建后仍被占用，继续退避）" : @"");
     if (_session) { [_session stopRunning]; }
     _session = nil;
     _input = nil;
@@ -168,12 +172,13 @@ static NSTimeInterval MonoNow(void) {
     _running = NO;
 }
 
-// 退出占用态：重建采集会话恢复推流。
+// 退出占用态：登记试探时刻，重建采集会话试探恢复推流。
 - (void)exitOccupied {
     if (!_occupied) return;
     _occupied = NO;
     _occupiedAttempts++;
-    SBDebug(@"[camdaemon] 摄像头已释放，恢复推流（第 %lu 次尝试）", (unsigned long)_occupiedAttempts);
+    _occupiedRebuildAt = MonoNow();
+    SBDebug(@"[camdaemon] 摄像头已释放，试探恢复推流（第 %lu 次尝试）", (unsigned long)_occupiedAttempts);
     [self rebuildSession];
 }
 
@@ -284,10 +289,11 @@ static NSTimeInterval MonoNow(void) {
         __strong __typeof__(wself) sself = wself;
         if (!sself) return;
         if (sself->_occupied) {
-            // 占用兜底：渐进退避试探恢复。首次让出 2s 即探一次；若重建后仍被占用，
-            // 退避按 2→4→6→8s 递增封顶，避免相机仍在前台时高频反复重建会话抖动。
+            // 占用兜底：渐进退避试探恢复。相机仍在前台时不主动抢设备；首次让出后
+            // 先等 8s，之后按 8→12→15s 递增封顶 15s。试探重建若又被占，enterOccupied
+            // 会保留计数并继续拉长间隔，杜绝 2 秒一次反复抢占前台相机。
             NSUInteger n = sself->_occupiedAttempts;
-            NSTimeInterval cooldown = MIN(8.0, 2.0 + (double)n * 2.0);
+            NSTimeInterval cooldown = MIN(15.0, 8.0 + (double)n * 4.0);
             if (MonoNow() - sself->_occupiedSince > cooldown) {
                 [sself exitOccupied];
             }
@@ -354,37 +360,6 @@ static NSTimeInterval MonoNow(void) {
     _videoDevice = device;
     _maxZoom = device.maxAvailableVideoZoomFactor;
 
-    // 按目标帧率约束采集格式与帧间隔。遍历 formats 找支持目标帧率的格式；
-    // AVFoundation 在格式不支持该帧率间隔时会抛 NSException，注入环境下会 abort，
-    // 因此整段用 @try/@catch 兜底，被拒绝则回退系统默认格式/帧率。
-    int targetFps = MAX(1, _curFps);
-    NSError *fpsErr = nil;
-    if ([device lockForConfiguration:&fpsErr]) {
-        NSMutableArray<NSString *> *rangeLog = [NSMutableArray array];
-        AVCaptureDeviceFormat *picked = nil;
-        for (NSUInteger i = 0; i < device.formats.count; i++) {
-            AVCaptureDeviceFormat *fmt = device.formats[i];
-            NSMutableArray<NSString *> *ranges = [NSMutableArray array];
-            for (AVFrameRateRange *r in fmt.videoSupportedFrameRateRanges) {
-                [ranges addObject:[NSString stringWithFormat:@"%.0f~%.0f", r.minFrameRate, r.maxFrameRate]];
-                if (r.maxFrameRate >= targetFps) { picked = picked ?: fmt; }
-            }
-            [rangeLog addObject:[NSString stringWithFormat:@"#%lu[%@]",
-                                 (unsigned long)i, [ranges componentsJoinedByString:@","]]];
-        }
-        SBDebug(@"[camdaemon] 后置 formats 帧率: %@", [rangeLog componentsJoinedByString:@" "]);
-
-        @try {
-            if (picked) device.activeFormat = picked;
-            device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
-            device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
-        } @catch (NSException *e) {
-            SBDebug(@"[camdaemon] 帧率/格式设置被拒绝，回退默认: %@", e.reason);
-        }
-        [device unlockForConfiguration];
-    } else {
-        SBDebug(@"[camdaemon] 帧率约束锁定失败: %@", fpsErr.localizedDescription);
-    }
     SBDebug(@"[camdaemon] device: position=%ld uniqueID=%@ name=%@ activeFormat=%@ quality=%@ preset=%@ maxZoom=%.2f",
           (long)device.position, device.uniqueID, device.localizedName,
           device.activeFormat.formatDescription != nil ? @"yes" : @"no",
@@ -466,16 +441,6 @@ static NSTimeInterval MonoNow(void) {
     _curZoom = zoom;
     [Config setZoomFactor:zoom];
     dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{ [self applyZoom]; });
-}
-
-- (void)setVideoFps:(int)fps {
-    if (fps <= 0) return;
-    if (_curFps == fps) return;   // 帧率未变，避免重复重建会话
-    _curFps = fps;
-    [Config setVideoFps:fps];
-    SBDebug(@"[camdaemon] 视频帧率 -> %d fps（重建会话）", fps);
-    if (!_delegateQueue) { [self rebuildSession]; return; }
-    dispatch_async(_delegateQueue, ^{ [self rebuildSession]; });
 }
 
 - (CGFloat)currentZoomFactor { return _videoDevice ? _videoDevice.videoZoomFactor : _config.zoomFactor; }
@@ -587,7 +552,7 @@ static NSTimeInterval MonoNow(void) {
                 H264Encoder *enc = [[H264Encoder alloc] init];
                 NSError *encErr = nil;
                 BOOL ok = [enc configureWithWidth:pw height:ph
-                                               fps:_curFps
+                                               fps:_config.videoFps
                                            bitrate:_config.videoBitrate
                                            profile:_config.videoProfile
                                                gop:_config.gop
@@ -612,7 +577,7 @@ static NSTimeInterval MonoNow(void) {
                     };
                     _h264 = enc;
                     SBDebug(@"[camdaemon] H264 编码器就绪 %dx%d @%d fps %d bps",
-                            pw, ph, _curFps, _config.videoBitrate);
+                            pw, ph, _config.videoFps, _config.videoBitrate);
                 } else {
                     SBDebug(@"[camdaemon] H264 配置失败: %@", encErr.localizedDescription);
                     _h264 = nil;

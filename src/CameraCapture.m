@@ -55,7 +55,6 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL sessionBuilt;
 @property (nonatomic, assign) NSUInteger retryCount;
 @property (nonatomic, assign) NSTimeInterval lastRebuildMono;
-@property (nonatomic, assign) NSTimeInterval lastEncodeMono;
 @property (nonatomic, assign) NSUInteger jpegTick;
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;

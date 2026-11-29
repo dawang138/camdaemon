@@ -29,5 +29,8 @@
 /// 分层帧率诊断：采集回调 fps / 编码喂入 fps。
 @property (nonatomic, copy) double (^captureFpsRead)(void);
 @property (nonatomic, copy) double (^encodeFpsRead)(void);
+/// 编码单帧耗时（平均/最大毫秒）。
+@property (nonatomic, copy) double (^encodeAvgMsRead)(void);
+@property (nonatomic, copy) double (^encodeMaxMsRead)(void);
 
 @end

@@ -38,5 +38,8 @@
 /// 分层帧率诊断：采集回调 fps / 实际喂给编码器 fps。
 - (double)captureFps;
 - (double)encodeFps;
+/// 编码单帧耗时（平均/最大，毫秒）。
+- (double)encodeAvgMs;
+- (double)encodeMaxMs;
 
 @end

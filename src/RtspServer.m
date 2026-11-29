@@ -338,14 +338,14 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
         for (NSUInteger i = 1; i < lines.count; i++) {
             NSRange c = [lines[i] rangeOfString:@":"];
             if (c.location == NSNotFound) continue;
-            NSString *k = [[lines[i] substringToIndex:c.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespace];
-            NSString *v = [[lines[i] substringFromIndex:c.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespace];
+            NSString *k = [[lines[i] substringToIndex:c.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            NSString *v = [[lines[i] substringFromIndex:c.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             headers[k.lowercaseString] = v;
         }
         NSString *cseq = headers[@"cseq"] ?: @"0";
         NSString *sessionHeader = headers[@"session"];
 
-        RtspSession *session = nil;
+        __block RtspSession *session = nil;
         if (sessionHeader.length) {
             dispatch_sync(_queue, ^{ session = _sessions[sessionHeader]; });
         }

@@ -21,6 +21,8 @@
 @property (nonatomic, copy) void (^audioOnSetter)(BOOL on);
 /// 运行时切换分辨率档位。
 @property (nonatomic, copy) void (^qualitySetter)(NSString *quality);
+/// 运行时切换视频帧率（30/60）。
+@property (nonatomic, copy) void (^fpsSetter)(int fps);
 /// 运行时设置变焦系数。
 @property (nonatomic, copy) void (^zoomSetter)(CGFloat zoom);
 /// 回读当前变焦 / 最大变焦。

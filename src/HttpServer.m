@@ -211,8 +211,9 @@ static NSString *const kBoundary = @"camdaemonframe";
     BOOL hasAudio  = json[@"audioOn"]  != nil;
     BOOL hasQuality = json[@"quality"] != nil;
     BOOL hasZoom   = json[@"zoom"]    != nil;
-    if (!json || (!hasAudio && !hasQuality && !hasZoom)) {
-        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL hasFps    = json[@"fps"]     != nil;
+    if (!json || (!hasAudio && !hasQuality && !hasZoom && !hasFps)) {
+        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom/fps\"}" dataUsingEncoding:NSUTF8StringEncoding];
         [self sendStatus:400 reason:@"Bad Request" contentType:@"application/json" body:err fd:fd];
         return;
     }
@@ -220,6 +221,7 @@ static NSString *const kBoundary = @"camdaemonframe";
     BOOL on = _config.audioOn;
     NSString *quality = _config.quality;
     CGFloat zoom = self.zoomRead ? self.zoomRead() : _config.zoomFactor;
+    int fps = _config.videoFps;
 
     if (hasAudio) {
         on = [json[@"audioOn"] boolValue];
@@ -233,11 +235,16 @@ static NSString *const kBoundary = @"camdaemonframe";
         zoom = [json[@"zoom"] doubleValue];
         if (self.zoomSetter) self.zoomSetter(zoom);
     }
+    if (hasFps) {
+        fps = [json[@"fps"] intValue];
+        if (self.fpsSetter) self.fpsSetter(fps);
+    }
 
     NSDictionary *resp = @{
         @"audioOn": @(on),
         @"quality": quality ?: @"720",
-        @"zoom": @(zoom)
+        @"zoom": @(zoom),
+        @"fps": @(fps)
     };
     NSData *respBody = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];
     [self sendStatus:200 reason:@"OK" contentType:@"application/json" body:respBody fd:fd];

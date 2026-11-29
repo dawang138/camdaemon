@@ -60,6 +60,11 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;
 @property (nonatomic, assign) CGFloat curZoom;
+@property (nonatomic, strong) NSLock *statsLock;
+@property (nonatomic, assign) NSUInteger capCount;
+@property (nonatomic, assign) NSTimeInterval capWindowStart;
+@property (nonatomic, assign) NSUInteger encCount;
+@property (nonatomic, assign) NSTimeInterval encWindowStart;
 @end
 
 @implementation CameraCapture
@@ -79,6 +84,7 @@ static NSTimeInterval MonoNow(void) {
         _jpegQueue = dispatch_queue_create("com.local.camdaemon.jpeg", DISPATCH_QUEUE_SERIAL);
         _pendingLock = [[NSLock alloc] init];
         _jpegLock = [[NSLock alloc] init];
+        _statsLock = [[NSLock alloc] init];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(sessionStarted:)
                        name:AVCaptureSessionDidStartRunningNotification object:nil];
@@ -132,6 +138,27 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (BOOL)isRunning { return _running; }
+
+- (void)bumpStat:(NSUInteger *)count start:(NSTimeInterval *)start {
+    [_statsLock lock];
+    if (*start <= 0) *start = MonoNow();
+    (*count)++;
+    [_statsLock unlock];
+}
+
+- (double)fpsForCount:(NSUInteger *)count start:(NSTimeInterval *)start {
+    [_statsLock lock];
+    NSTimeInterval now = MonoNow();
+    if (*start <= 0) { [_statsLock unlock]; return 0; }
+    NSTimeInterval dur = now - *start;
+    double fps = dur > 0.05 ? (double)*count / dur : 0;
+    if (dur >= 2.0) { *count = 0; *start = now; }
+    [_statsLock unlock];
+    return fps;
+}
+
+- (double)captureFps { return [self fpsForCount:&_capCount start:&_capWindowStart]; }
+- (double)encodeFps { return [self fpsForCount:&_encCount start:&_encWindowStart]; }
 
 - (NSTimeInterval)frameAge {
     Frame *f = _store.latestFrame;
@@ -401,6 +428,9 @@ static NSTimeInterval MonoNow(void) {
         CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
         if (!pixelBuffer) return;
 
+        // 采集端真实回调计数（节流前），用于和编码喂入帧率对比定位丢帧层级。
+        [self bumpStat:&_capCount start:&_capWindowStart];
+
         // 按配置帧率节流：丢弃摄像头回调中多余的帧，降低编码与内存压力。
         NSTimeInterval nowMono = MonoNow();
         double frameInterval = 1.0 / MAX(1, _config.videoFps);
@@ -487,6 +517,7 @@ static NSTimeInterval MonoNow(void) {
                 }
             }
             if (_h264) {
+                [self bumpStat:&_encCount start:&_encWindowStart];
                 [_h264 encodeSampleBuffer:sb];
             }
 

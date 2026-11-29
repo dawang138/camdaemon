@@ -65,6 +65,15 @@ static BOOL envBool(NSString *key, BOOL fallback) {
     return envFloat(@"CAM_ZOOM", 1.0);
 }
 
+- (int)rtspPort { return envInt(@"CAM_RTSP_PORT", 8554); }
+- (NSString *)rtspPath { return envStr(@"CAM_RTSP_PATH", @"/cam"); }
+- (int)videoFps { return envInt(@"CAM_VIDEO_FPS", 20); }
+- (int)videoBitrate { return envInt(@"CAM_VIDEO_BITRATE", 2_500_000); }
+- (NSString *)videoProfile { return envStr(@"CAM_VIDEO_PROFILE", @"baseline"); }
+- (int)gop { return envInt(@"CAM_GOP", 40); }
+- (int)aacSampleRate { return envInt(@"CAM_AAC_RATE", 44100); }
+- (int)aacBitrate { return envInt(@"CAM_AAC_BITRATE", 32000); }
+
 + (NSString *)presetForQuality:(NSString *)quality {
     if ([quality isEqualToString:@"480"])   return AVCaptureSessionPreset640x480;
     if ([quality isEqualToString:@"1080"]) return AVCaptureSessionPreset1920x1080;

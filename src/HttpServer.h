@@ -32,5 +32,7 @@
 /// 编码单帧耗时（平均/最大毫秒）。
 @property (nonatomic, copy) double (^encodeAvgMsRead)(void);
 @property (nonatomic, copy) double (^encodeMaxMsRead)(void);
+/// 后置摄像头是否被系统相机占用（已让位、暂停推流）。
+@property (nonatomic, copy) BOOL (^occupiedRead)(void);
 
 @end

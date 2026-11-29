@@ -56,6 +56,9 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
 
 #pragma mark - 会话
 
+@interface RtspSession : NSObject
+@end
+
 @interface RtspSession () {
     @public
     NSString *_sessionId;

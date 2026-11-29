@@ -11,7 +11,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
-#import <CoreMedia/CMFormatDescription.h>
+#import <CoreMedia/CMVideoFormatDescription.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <UIKit/UIKit.h>
@@ -269,7 +269,7 @@ static NSTimeInterval MonoNow(void) {
         double bestFps = 0;
         if (targetDim.width > 0) {
             for (AVCaptureDeviceFormat *f in device.formats) {
-                CMVideoDimensions d = CMFormatDescriptionGetDimensions(f.formatDescription);
+                CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions((CMVideoFormatDescriptionRef)f.formatDescription);
                 if (d.width != targetDim.width || d.height != targetDim.height) continue;
                 double fmax = 0;
                 for (AVFrameRateRange *r in f.videoSupportedFrameRateRanges) {

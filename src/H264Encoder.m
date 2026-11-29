@@ -11,6 +11,7 @@
     NSData *_sps;
     NSData *_pps;
     NSUInteger _diagCount;
+    BOOL _forceKeyNext;
 }
 @property (nonatomic, copy, nullable) NSData *sps;
 @property (nonatomic, copy, nullable) NSData *pps;
@@ -90,9 +91,22 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     if (!pb) return;
     CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
     CMTime dur = CMSampleBufferGetDuration(sampleBuffer);
+
+    NSDictionary *props = nil;
+    CFDictionaryRef frameProps = NULL;
+    if (_forceKeyNext) {
+        props = @{ (__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @(YES) };
+        frameProps = (__bridge CFDictionaryRef)props;
+        _forceKeyNext = NO;
+    }
+
     VTEncodeInfoFlags flags;
-    OSStatus st = VTCompressionSessionEncodeFrame(_session, pb, pts, dur, NULL, NULL, &flags);
+    OSStatus st = VTCompressionSessionEncodeFrame(_session, pb, pts, dur, frameProps, NULL, &flags);
     if (st != noErr) SBDebug(@"[h264] encodeFrame st=%d", (int)st);
+}
+
+- (void)requestKeyFrame {
+    _forceKeyNext = YES;
 }
 
 - (void)handleEncoded:(CMSampleBufferRef)sb {

@@ -255,12 +255,34 @@ static NSTimeInterval MonoNow(void) {
     _videoDevice = device;
     _maxZoom = device.maxAvailableVideoZoomFactor;
 
-    // 约束采集帧率到配置目标；系统按 activeFormat 实际支持范围 clamp。
+    // 在与预设同分辨率的 format 中挑选支持最高帧率的档位，并约束采集帧率上限。
     int targetFps = MAX(1, _config.videoFps);
+    CMVideoDimensions targetDim = {0, 0};
+    if ([preset isEqualToString:AVCaptureSessionPreset1280x720])       targetDim = (CMVideoDimensions){1280, 720};
+    else if ([preset isEqualToString:AVCaptureSessionPreset640x480]) targetDim = (CMVideoDimensions){640, 480};
+    else if ([preset isEqualToString:AVCaptureSessionPreset1920x1080]) targetDim = (CMVideoDimensions){1920, 1080};
+
     NSError *fpsErr = nil;
     if ([device lockForConfiguration:&fpsErr]) {
+        AVCaptureDeviceFormat *best = nil;
+        double bestFps = 0;
+        if (targetDim.width > 0) {
+            for (AVCaptureDeviceFormat *f in device.formats) {
+                CMVideoDimensions d = CMFormatDescriptionGetDimensions(f.formatDescription);
+                if (d.width != targetDim.width || d.height != targetDim.height) continue;
+                double fmax = 0;
+                for (AVFrameRateRange *r in f.videoSupportedFrameRateRanges) {
+                    fmax = MAX(fmax, r.maxFrameRate);
+                }
+                if (fmax > bestFps) { bestFps = fmax; best = f; }
+            }
+        }
+        if (best) {
+            device.activeFormat = best;
+            SBDebug(@"[camdaemon] 选中采集 format %dx%d 最高 %.1ffps", targetDim.width, targetDim.height, bestFps);
+        }
+        // 仅约束帧率上限（Min），不强制恒定帧率下限（Max），避免系统把 format 钳到低帧率。
         device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
-        device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
         [device unlockForConfiguration];
     } else {
         SBDebug(@"[camdaemon] 帧率约束锁定失败: %@", fpsErr.localizedDescription);

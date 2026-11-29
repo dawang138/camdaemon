@@ -109,6 +109,25 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     size_t len = CMBlockBufferGetDataLength(bb);
     if (len == 0) return;
 
+    // VideoToolbox 把 SPS/PPS 放在 format description 中（data buffer 只含 slice/SEI/IDR），
+    // 用公开 API 从描述里取出参数集缓存，供 SDP sprop-parameter-sets 使用。
+    CMFormatDescriptionRef fd = CMSampleBufferGetFormatDescription(sb);
+    if (fd) {
+        CMVideoFormatDescriptionRef vfd = (CMVideoFormatDescriptionRef)fd;
+        const uint8_t *spsPtr = NULL; size_t spsLen = 0; size_t spsCount = 0;
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 0, &spsPtr, &spsLen, &spsCount) == noErr && spsLen > 0) {
+            self.sps = [NSData dataWithBytes:spsPtr length:spsLen];
+        }
+        const uint8_t *ppsPtr = NULL; size_t ppsLen = 0; size_t ppsCount = 0;
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 1, &ppsPtr, &ppsLen, &ppsCount) == noErr && ppsLen > 0) {
+            self.pps = [NSData dataWithBytes:ppsPtr length:ppsLen];
+        }
+        if (_diagCount < 2) {
+            SBDebug(@"[h264] fd params: sps=%lu pps=%lu", (unsigned long)spsLen, (unsigned long)ppsLen);
+            _diagCount++;
+        }
+    }
+
     NSMutableData *data = [NSMutableData dataWithLength:len];
     CMBlockBufferCopyDataBytes(bb, 0, len, data.mutableBytes);
     const uint8_t *bytes = data.bytes;

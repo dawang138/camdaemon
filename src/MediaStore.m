@@ -12,10 +12,15 @@
     AudioSample *_latestAudio;
     NSMutableDictionary<NSString *, id> *_videoObservers;
     NSMutableDictionary<NSString *, id> *_audioObservers;
+    NSData *_sps;
+    NSData *_pps;
 }
 @end
 
 @implementation MediaStore
+
+@synthesize sps = _sps;
+@synthesize pps = _pps;
 
 - (instancetype)init {
     self = [super init];

@@ -69,6 +69,7 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) double encMaxMs;
 @property (nonatomic, assign) BOOL occupied;
 @property (nonatomic, assign) NSTimeInterval occupiedSince;
+@property (nonatomic, assign) NSUInteger occupiedAttempts;
 @end
 
 @implementation CameraCapture
@@ -150,6 +151,7 @@ static NSTimeInterval MonoNow(void) {
     if (_occupied) return;
     _occupied = YES;
     _occupiedSince = MonoNow();
+    _occupiedAttempts = 0;
     SBDebug(@"[camdaemon] 摄像头让位：%@", reason);
     if (_session) { [_session stopRunning]; }
     _session = nil;
@@ -168,7 +170,8 @@ static NSTimeInterval MonoNow(void) {
 - (void)exitOccupied {
     if (!_occupied) return;
     _occupied = NO;
-    SBDebug(@"[camdaemon] 摄像头已释放，恢复推流");
+    _occupiedAttempts++;
+    SBDebug(@"[camdaemon] 摄像头已释放，恢复推流（第 %lu 次尝试）", (unsigned long)_occupiedAttempts);
     [self rebuildSession];
 }
 
@@ -272,15 +275,18 @@ static NSTimeInterval MonoNow(void) {
 - (void)startRetryTimer {
     if (_retryTimer) return;
     _retryTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _delegateQueue);
-    dispatch_source_set_timer(_retryTimer, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
-                              5 * NSEC_PER_SEC, 1 * NSEC_PER_SEC);
+    dispatch_source_set_timer(_retryTimer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                              2 * NSEC_PER_SEC, 1 * NSEC_PER_SEC);
     __weak __typeof__(self) wself = self;
     dispatch_source_set_event_handler(_retryTimer, ^{
         __strong __typeof__(wself) sself = wself;
         if (!sself) return;
         if (sself->_occupied) {
-            // 占用兜底：让出超过 5s 后尝试恢复；若仍被占用会再次中断进入让位态。
-            if (MonoNow() - sself->_occupiedSince > 5.0) {
+            // 占用兜底：渐进退避试探恢复。首次让出 2s 即探一次；若重建后仍被占用，
+            // 退避按 2→4→6→8s 递增封顶，避免相机仍在前台时高频反复重建会话抖动。
+            NSUInteger idx = MAX(1UL, sself->_occupiedAttempts);
+            NSTimeInterval cooldown = MIN(8.0, 2.0 + (double)(idx - 1) * 2.0);
+            if (MonoNow() - sself->_occupiedSince > cooldown) {
                 [sself exitOccupied];
             }
         } else {
@@ -493,6 +499,8 @@ static NSTimeInterval MonoNow(void) {
 
         // 采集端真实回调计数（节流前），用于和编码喂入帧率对比定位丢帧层级。
         [self bumpStat:&_capCount start:&_capWindowStart];
+        // 已恢复出帧：清掉占用退避计数，下次让位重新从短间隔起探。
+        if (_occupiedAttempts > 0) _occupiedAttempts = 0;
 
         // 不在采集回调做时间节流：编码单帧耗时不足 1ms，积压帧由“最新帧覆盖”
         // 入队机制自然丢弃；旧的固定间隔节流在 30fps 网格上会把帧率压到一半。

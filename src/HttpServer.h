@@ -23,6 +23,8 @@
 @property (nonatomic, copy) void (^qualitySetter)(NSString *quality);
 /// 运行时设置变焦系数。
 @property (nonatomic, copy) void (^zoomSetter)(CGFloat zoom);
+/// 手动从占位让位态恢复推流（相机已释放后由电脑端触发，不自动抢回）。
+@property (nonatomic, copy) void (^resumeSetter)(void);
 /// 回读当前变焦 / 最大变焦。
 @property (nonatomic, copy) CGFloat (^zoomRead)(void);
 @property (nonatomic, copy) CGFloat (^maxZoomRead)(void);

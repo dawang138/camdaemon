@@ -42,4 +42,7 @@
 - (double)encodeAvgMs;
 - (double)encodeMaxMs;
 
+/// 后置摄像头是否被系统相机等其他客户端占用（已主动让位、暂停推流）。
+- (BOOL)isOccupied;
+
 @end

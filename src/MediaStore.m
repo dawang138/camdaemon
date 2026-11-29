@@ -89,4 +89,8 @@
     });
 }
 
+- (void)requestKeyFrame {
+    if (self.onRequestKeyFrame) self.onRequestKeyFrame();
+}
+
 @end

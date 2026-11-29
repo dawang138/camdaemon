@@ -377,12 +377,14 @@ static NSTimeInterval MonoNow(void) {
                                            gop:_config.gop
                                          error:&encErr];
             if (ok) {
-                __weak typeof(self) wself = self;
+                __weak __typeof__(self) wself = self;
+                __weak H264Encoder *wenc = enc;
                 enc.onVideoSample = ^(NSData *nal, BOOL isKey, int64_t pts, int w, int h) {
-                    __strong typeof(wself) sself = wself;
+                    __strong __typeof__(wself) sself = wself;
                     if (!sself) return;
-                    if (sself.mediaStore.sps == nil && enc.sps) sself.mediaStore.sps = enc.sps;
-                    if (sself.mediaStore.pps == nil && enc.pps) sself.mediaStore.pps = enc.pps;
+                    __strong H264Encoder *enc2 = wenc;
+                    if (sself.mediaStore.sps == nil && enc2.sps) sself.mediaStore.sps = enc2.sps;
+                    if (sself.mediaStore.pps == nil && enc2.pps) sself.mediaStore.pps = enc2.pps;
                     VideoSample *sample = [[VideoSample alloc] init];
                     sample.nal = nal;
                     sample.isKey = isKey;
@@ -486,12 +488,14 @@ static NSTimeInterval MonoNow(void) {
             BOOL ok = [aac configureWithSrcRate:inRate dstRate:_config.aacSampleRate
                                       channels:1 bitrate:_config.aacBitrate error:&aErr];
             if (ok) {
-                __weak typeof(self) wself = self;
+                __weak __typeof__(self) wself = self;
                 aac.onAudioSample = ^(NSData *aacData, int64_t pts) {
+                    __strong __typeof__(wself) sself = wself;
+                    if (!sself) return;
                     AudioSample *sample = [[AudioSample alloc] init];
                     sample.aac = aacData;
                     sample.pts = pts;
-                    [wself.mediaStore setAudioSample:sample];
+                    [sself.mediaStore setAudioSample:sample];
                 };
                 _aac = aac;
                 SBDebug(@"[camdaemon] AAC 编码器就绪 %d->%d Hz %d bps",

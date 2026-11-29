@@ -242,6 +242,7 @@ static NSTimeInterval MonoNow(void) {
     _audioOutput = nil;
 
     [self resetVideoEncoder];
+    [self.mediaStore resetParameters];
     [_aac invalidate]; _aac = nil;
     _aacReady = NO;
 
@@ -379,6 +380,7 @@ static NSTimeInterval MonoNow(void) {
     _audioInput = nil;
     _audioOutput = nil;
     [self resetVideoEncoder];
+    [self.mediaStore resetParameters];
     [_aac invalidate]; _aac = nil;
     _aacReady = NO;
     _running = NO;
@@ -465,8 +467,9 @@ static NSTimeInterval MonoNow(void) {
                         __strong __typeof__(wself) sself = wself;
                         if (!sself) return;
                         __strong H264Encoder *enc2 = wenc;
-                        if (sself.mediaStore.sps == nil && enc2.sps) sself.mediaStore.sps = enc2.sps;
-                        if (sself.mediaStore.pps == nil && enc2.pps) sself.mediaStore.pps = enc2.pps;
+                        // 新档位参数集直接覆盖，不能沿用旧 SPS/PPS。
+                        if (enc2.sps) sself.mediaStore.sps = enc2.sps;
+                        if (enc2.pps) sself.mediaStore.pps = enc2.pps;
                         VideoSample *sample = [[VideoSample alloc] init];
                         sample.nal = nal;
                         sample.isKey = isKey;

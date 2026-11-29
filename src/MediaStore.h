@@ -25,10 +25,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSData *sps;
 @property (nonatomic, strong, nullable) NSData *pps;
 
+/// 由采集侧注入：收到新会话接入请求时，触发编码器下一帧输出 IDR。
+@property (nonatomic, copy, nullable) void (^onRequestKeyFrame)(void);
+
 - (void)setVideoSample:(VideoSample *)sample;
 - (nullable VideoSample *)latestVideo;
 - (void)setAudioSample:(AudioSample *)sample;
 - (nullable AudioSample *)latestAudio;
+
+/// 请求编码器尽快输出一个关键帧（IDR）。
+- (void)requestKeyFrame;
 
 /// 注册观察者；handler 在编码回调线程触发，实现方需自行派发。返回注册令牌。
 - (id)addVideoObserver:(void (^)(VideoSample *sample))handler;

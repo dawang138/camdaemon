@@ -65,6 +65,8 @@ static void CamDaemonSBInit(void) {
         g_http.zoomSetter = ^(CGFloat z) { [g_capture setZoomFactor:z]; };
         g_http.zoomRead = ^CGFloat { return g_capture.currentZoomFactor; };
         g_http.maxZoomRead = ^CGFloat { return g_capture.maxZoomFactor; };
+        g_http.captureFpsRead = ^double { return g_capture.captureFps; };
+        g_http.encodeFpsRead = ^double { return g_capture.encodeFps; };
 
         NSError *err = nil;
         if (![g_capture start:&err]) {

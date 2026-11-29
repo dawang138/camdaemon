@@ -165,6 +165,7 @@ static NSString *const kBoundary = @"camdaemonframe";
             @"encodeFps": @(self.encodeFpsRead ? round(self.encodeFpsRead() * 10) / 10 : 0),
             @"encodeAvgMs": @(self.encodeAvgMsRead ? round(self.encodeAvgMsRead() * 10) / 10 : 0),
             @"encodeMaxMs": @(self.encodeMaxMsRead ? round(self.encodeMaxMsRead() * 10) / 10 : 0),
+            @"occupied": @(self.occupiedRead ? self.occupiedRead() : NO),
             @"stale": @(stale)
         },
         @"audio": @{

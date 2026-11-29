@@ -67,11 +67,7 @@ static BOOL envBool(NSString *key, BOOL fallback) {
 
 - (int)rtspPort { return envInt(@"CAM_RTSP_PORT", 8554); }
 - (NSString *)rtspPath { return envStr(@"CAM_RTSP_PATH", @"/cam"); }
-- (int)videoFps {
-    NSUserDefaults *ud = suiteDefaults();
-    if ([ud objectForKey:@"videoFps"] != nil) return (int)[ud integerForKey:@"videoFps"];
-    return envInt(@"CAM_VIDEO_FPS", 30);
-}
+- (int)videoFps { return envInt(@"CAM_VIDEO_FPS", 30); }
 - (int)videoBitrate { return envInt(@"CAM_VIDEO_BITRATE", 2500000); }
 - (NSString *)videoProfile { return envStr(@"CAM_VIDEO_PROFILE", @"baseline"); }
 - (int)gop { return envInt(@"CAM_GOP", 40); }
@@ -93,11 +89,6 @@ static BOOL envBool(NSString *key, BOOL fallback) {
 }
 + (void)setZoomFactor:(CGFloat)zoom {
     [suiteDefaults() setDouble:zoom forKey:@"zoomFactor"];
-}
-
-+ (void)setVideoFps:(int)fps {
-    if (fps <= 0) return;
-    [suiteDefaults() setInteger:fps forKey:@"videoFps"];
 }
 
 @end

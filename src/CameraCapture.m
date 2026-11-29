@@ -42,9 +42,13 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, strong) AVCaptureAudioDataOutput *audioOutput;
 @property (nonatomic, strong) dispatch_queue_t delegateQueue;
 @property (nonatomic, strong) dispatch_queue_t encodeQueue;
+@property (nonatomic, strong) dispatch_queue_t jpegQueue;
 @property (nonatomic, strong) NSLock *pendingLock;
 @property (nonatomic, assign) CMSampleBufferRef pendingSample;
 @property (nonatomic, assign) BOOL encodeWorkerScheduled;
+@property (nonatomic, strong) NSLock *jpegLock;
+@property (nonatomic, assign) CVPixelBufferRef jpegPending;
+@property (nonatomic, assign) BOOL jpegWorkerScheduled;
 @property (nonatomic, strong) dispatch_source_t retryTimer;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, assign) BOOL gotFrame;
@@ -72,7 +76,9 @@ static NSTimeInterval MonoNow(void) {
         _curQuality = [config.quality copy];
         _curZoom = config.zoomFactor;
         _encodeQueue = dispatch_queue_create("com.local.camdaemon.encode", DISPATCH_QUEUE_SERIAL);
+        _jpegQueue = dispatch_queue_create("com.local.camdaemon.jpeg", DISPATCH_QUEUE_SERIAL);
         _pendingLock = [[NSLock alloc] init];
+        _jpegLock = [[NSLock alloc] init];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(sessionStarted:)
                        name:AVCaptureSessionDidStartRunningNotification object:nil];
@@ -353,6 +359,10 @@ static NSTimeInterval MonoNow(void) {
         if (_pendingSample) { CFRelease(_pendingSample); _pendingSample = NULL; }
         _encodeWorkerScheduled = NO;
         [_pendingLock unlock];
+        [_jpegLock lock];
+        if (_jpegPending) { CVPixelBufferRelease(_jpegPending); _jpegPending = NULL; }
+        _jpegWorkerScheduled = NO;
+        [_jpegLock unlock];
     };
     if (_encodeQueue) {
         dispatch_sync(_encodeQueue, teardown);
@@ -420,7 +430,7 @@ static NSTimeInterval MonoNow(void) {
     if (schedule) dispatch_async(_encodeQueue, ^{ [self consumePendingSample]; });
 }
 
-// 编码队列 worker：取最新待编码帧，做 H.264 硬编与 JPEG 快照；期间若又来帧则继续调度。
+// 编码队列 worker：取最新待编码帧做 H.264 硬编；JPEG 快照另投独立队列。期间若又来帧则继续调度。
 - (void)consumePendingSample {
     [_pendingLock lock];
     CMSampleBufferRef sb = _pendingSample;
@@ -478,20 +488,11 @@ static NSTimeInterval MonoNow(void) {
                 [_h264 encodeSampleBuffer:sb];
             }
 
-            // JPEG 快照降频：每 3 帧生成一张进 FrameStore，避免逐帧 CPU 编码阻塞视频回调节奏。
+            // JPEG 快照降频：每 3 帧送一张到独立快照队列异步编码，
+            // CPU 编码不阻塞视频 H.264 编码 worker。
             self.jpegTick++;
             if (self.jpegTick % 3 == 0) {
-                NSData *jpeg = [self encodeJpeg:pixelBuffer
-                                        quality:_config.streamJpegQuality
-                                        maxWidth:_config.streamMaxWidth];
-                if (jpeg) {
-                    Frame *frame = [[Frame alloc] init];
-                    frame.jpeg = jpeg;
-                    frame.width = pw;
-                    frame.height = ph;
-                    frame.capturedAt = [NSDate date];
-                    [_store setFrame:frame];
-                }
+                [self enqueueJpeg:pixelBuffer width:pw height:ph];
             }
         }
     }
@@ -503,6 +504,54 @@ static NSTimeInterval MonoNow(void) {
     if (!more) _encodeWorkerScheduled = NO;
     [_pendingLock unlock];
     if (more) dispatch_async(_encodeQueue, ^{ [self consumePendingSample]; });
+}
+
+// 快照队列：最新帧覆盖入队，JPEG 在独立低优先级队列异步编码，不占用视频编码 worker。
+- (void)enqueueJpeg:(CVPixelBufferRef)pixelBuffer width:(int)pw height:(int)ph {
+    CVPixelBufferRetain(pixelBuffer);
+    [_jpegLock lock];
+    if (_jpegPending) { CVPixelBufferRelease(_jpegPending); _jpegPending = NULL; }
+    _jpegPending = pixelBuffer;
+    BOOL schedule = !_jpegWorkerScheduled;
+    if (schedule) _jpegWorkerScheduled = YES;
+    [_jpegLock unlock];
+    if (schedule) dispatch_async(_jpegQueue, ^{ [self consumeJpeg]; });
+}
+
+- (void)consumeJpeg {
+    [_jpegLock lock];
+    CVPixelBufferRef pb = _jpegPending;
+    _jpegPending = NULL;
+    [_jpegLock unlock];
+
+    if (!pb) {
+        [_jpegLock lock]; _jpegWorkerScheduled = NO; [_jpegLock unlock];
+        return;
+    }
+
+    @autoreleasepool {
+        int pw = (int)CVPixelBufferGetWidth(pb);
+        int ph = (int)CVPixelBufferGetHeight(pb);
+        NSData *jpeg = [self encodeJpeg:pb
+                                quality:_config.streamJpegQuality
+                                maxWidth:_config.streamMaxWidth];
+        if (jpeg) {
+            Frame *frame = [[Frame alloc] init];
+            frame.jpeg = jpeg;
+            frame.width = pw;
+            frame.height = ph;
+            frame.capturedAt = [NSDate date];
+            [_store setFrame:frame];
+        }
+    }
+
+    CVPixelBufferRelease(pb);
+
+    [_jpegLock lock];
+    BOOL more = (_jpegPending != NULL);
+    if (!more) _jpegWorkerScheduled = NO;
+    [_jpegLock unlock];
+    if (more) dispatch_async(_jpegQueue, ^{ [self consumeJpeg]; });
 }
 
 #pragma mark - 音频 PCM 转换

@@ -28,13 +28,14 @@
 }
 
 - (void)setVideoSample:(VideoSample *)sample {
-    NSDictionary *blocks;
+    __block NSDictionary *blocks;
     dispatch_sync(_queue, ^{
         _latestVideo = sample;
         blocks = [_videoObservers copy];
     });
-    for (void (^h)(VideoSample *)) in blocks.allValues) {
-        h(sample);
+    for (id h in blocks.allValues) {
+        void (^handler)(VideoSample *) = (void (^)(VideoSample *))h;
+        handler(sample);
     }
 }
 
@@ -45,13 +46,14 @@
 }
 
 - (void)setAudioSample:(AudioSample *)sample {
-    NSDictionary *blocks;
+    __block NSDictionary *blocks;
     dispatch_sync(_queue, ^{
         _latestAudio = sample;
         blocks = [_audioObservers copy];
     });
-    for (void (^h)(AudioSample *)) in blocks.allValues {
-        h(sample);
+    for (id h in blocks.allValues) {
+        void (^handler)(AudioSample *) = (void (^)(AudioSample *))h;
+        handler(sample);
     }
 }
 

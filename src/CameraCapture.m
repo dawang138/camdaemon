@@ -143,9 +143,9 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)sessionInterruptionEnded:(NSNotification *)note {
-    SBDebug(@"[camdaemon] InterruptionEnded，延迟试探恢复推流");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-                   _delegateQueue, ^{ [self exitOccupied]; });
+    // 注入环境下该通知投递不可靠，可能误报"已结束"；这里不再 1.5s 后主动重建会话，
+    // 真正恢复统一交由兜底定时器按渐进退避间隔试探，避免误投递导致抢占前台相机。
+    SBDebug(@"[camdaemon] InterruptionEnded 通知（恢复交由兜底退避试探）");
 }
 
 // 进入占用让位态：停会话、释放设备、清编码器与参数集，停止出帧；最后一帧由对端保留。
@@ -259,6 +259,12 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)rebuildSession {
+    // 占位让位态下不主动重建会话（试探恢复由 exitOccupied 显式发起，其已先置 _occupied=NO），
+    // 避免 RuntimeError/陈旧重建等路径在相机仍被前台占用时抢回设备。
+    if (_occupied) {
+        SBDebug(@"[camdaemon] 占位中，跳过主动重建");
+        return;
+    }
     SBDebug(@"[camdaemon] 重建采集会话");
     [self buildSession];
     [self tryStartRunning];

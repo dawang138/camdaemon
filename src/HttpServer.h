@@ -26,5 +26,8 @@
 /// 回读当前变焦 / 最大变焦。
 @property (nonatomic, copy) CGFloat (^zoomRead)(void);
 @property (nonatomic, copy) CGFloat (^maxZoomRead)(void);
+/// 分层帧率诊断：采集回调 fps / 编码喂入 fps。
+@property (nonatomic, copy) double (^captureFpsRead)(void);
+@property (nonatomic, copy) double (^encodeFpsRead)(void);
 
 @end

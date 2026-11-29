@@ -31,6 +31,18 @@
 /// 手机端变焦系数（1.0 为主摄原始视角，数码裁切）。
 @property (nonatomic, assign, readonly) CGFloat zoomFactor;
 
+/// RTSP 媒体面端口与路径。
+@property (nonatomic, assign, readonly) int rtspPort;
+@property (nonatomic, copy, readonly) NSString *rtspPath;
+/// 视频编码：帧率、码率(bps)、Profile(baseline/main)、GOP 关键帧间隔。
+@property (nonatomic, assign, readonly) int videoFps;
+@property (nonatomic, assign, readonly) int videoBitrate;
+@property (nonatomic, copy, readonly) NSString *videoProfile;
+@property (nonatomic, assign, readonly) int gop;
+/// 音频 AAC：输出采样率、码率(bps)。
+@property (nonatomic, assign, readonly) int aacSampleRate;
+@property (nonatomic, assign, readonly) int aacBitrate;
+
 + (instancetype)defaultConfig;
 
 /// 档位 -> AVCaptureSessionPreset 映射。

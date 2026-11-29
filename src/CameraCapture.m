@@ -448,11 +448,8 @@ static NSTimeInterval MonoNow(void) {
         // 采集端真实回调计数（节流前），用于和编码喂入帧率对比定位丢帧层级。
         [self bumpStat:&_capCount start:&_capWindowStart];
 
-        // 按配置帧率节流：丢弃摄像头回调中多余的帧，降低编码与内存压力。
-        NSTimeInterval nowMono = MonoNow();
-        double frameInterval = 1.0 / MAX(1, _config.videoFps);
-        if (nowMono - _lastEncodeMono < frameInterval) return;
-        _lastEncodeMono = nowMono;
+        // 不在采集回调做时间节流：编码单帧耗时不足 1ms，积压帧由“最新帧覆盖”
+        // 入队机制自然丢弃；旧的固定间隔节流在 30fps 网格上会把帧率压到一半。
 
         if (!_gotFrame) {
             _gotFrame = YES;

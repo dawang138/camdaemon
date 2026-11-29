@@ -67,6 +67,8 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSUInteger encStatFrames;
 @property (nonatomic, assign) double encTotalMs;
 @property (nonatomic, assign) double encMaxMs;
+@property (nonatomic, assign) BOOL occupied;
+@property (nonatomic, assign) NSTimeInterval occupiedSince;
 @end
 
 @implementation CameraCapture
@@ -126,13 +128,51 @@ static NSTimeInterval MonoNow(void) {
 }
 
 - (void)sessionInterrupted:(NSNotification *)note {
-    SBDebug(@"[camdaemon] 会话通知: WasInterrupted, userInfo=%@", note.userInfo);
+    NSNumber *rn = note.userInfo[AVCaptureSessionInterruptionReasonKey];
+    NSInteger reason = rn ? rn.integerValue : 0;
+    SBDebug(@"[camdaemon] WasInterrupted reason=%ld userInfo=%@", (long)reason, note.userInfo);
+    // 后置摄像头被系统相机等另一客户端占用：主动让位，停止采集与推流，把设备让给前台相机。
+    if (reason == AVCaptureSessionInterruptionReasonVideoDeviceInUseByAnotherClient) {
+        dispatch_async(_delegateQueue, ^{
+            [self enterOccupied:@"后置摄像头被另一客户端占用"];
+        });
+    }
 }
 
 - (void)sessionInterruptionEnded:(NSNotification *)note {
-    SBDebug(@"[camdaemon] 会话通知: InterruptionEnded，重新 startRunning");
-    [self tryStartRunning];
+    SBDebug(@"[camdaemon] InterruptionEnded，延迟恢复推流");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   _delegateQueue, ^{ [self exitOccupied]; });
 }
+
+// 进入占用让位态：停会话、释放设备、清编码器与参数集，停止出帧；最后一帧由对端保留。
+- (void)enterOccupied:(NSString *)reason {
+    if (_occupied) return;
+    _occupied = YES;
+    _occupiedSince = MonoNow();
+    SBDebug(@"[camdaemon] 摄像头让位：%@", reason);
+    if (_session) { [_session stopRunning]; }
+    _session = nil;
+    _input = nil;
+    _output = nil;
+    _audioInput = nil;
+    _audioOutput = nil;
+    [self resetVideoEncoder];
+    [self.mediaStore resetParameters];
+    [_aac invalidate]; _aac = nil;
+    _aacReady = NO;
+    _running = NO;
+}
+
+// 退出占用态：重建采集会话恢复推流。
+- (void)exitOccupied {
+    if (!_occupied) return;
+    _occupied = NO;
+    SBDebug(@"[camdaemon] 摄像头已释放，恢复推流");
+    [self rebuildSession];
+}
+
+- (BOOL)isOccupied { return _occupied; }
 
 - (void)onForegroundWake:(NSNotification *)note {
     SBDebug(@"[camdaemon] 唤醒/回前台通知，复查帧龄");
@@ -237,8 +277,15 @@ static NSTimeInterval MonoNow(void) {
     __weak __typeof__(self) wself = self;
     dispatch_source_set_event_handler(_retryTimer, ^{
         __strong __typeof__(wself) sself = wself;
-        if (!sself || !sself.session) return;
-        [sself rebuildIfStale];
+        if (!sself) return;
+        if (sself->_occupied) {
+            // 占用兜底：让出超过 5s 后尝试恢复；若仍被占用会再次中断进入让位态。
+            if (MonoNow() - sself->_occupiedSince > 5.0) {
+                [sself exitOccupied];
+            }
+        } else {
+            [sself rebuildIfStale];
+        }
     });
     dispatch_resume(_retryTimer);
 }

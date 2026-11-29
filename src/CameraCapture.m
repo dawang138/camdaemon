@@ -72,6 +72,8 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSUInteger occupiedAttempts;
 /// 上次试探重建会话的时刻（单调时钟），用于判定"重建后短时内又被占用"。
 @property (nonatomic, assign) NSTimeInterval occupiedRebuildAt;
+/// 占位态日志节流时刻（单调时钟）。
+@property (nonatomic, assign) NSTimeInterval occupiedLastLog;
 @end
 
 @implementation CameraCapture
@@ -184,6 +186,11 @@ static NSTimeInterval MonoNow(void) {
 
 - (BOOL)isOccupied { return _occupied; }
 
+// 手动恢复入口：相机已释放后由电脑端调用，退出占位态并试探重建会话。
+- (void)resumeFromOccupied {
+    [self exitOccupied];
+}
+
 - (void)onForegroundWake:(NSNotification *)note {
     SBDebug(@"[camdaemon] 唤醒/回前台通知，复查帧龄");
     dispatch_async(_delegateQueue, ^{ [self rebuildIfStale]; });
@@ -295,13 +302,13 @@ static NSTimeInterval MonoNow(void) {
         __strong __typeof__(wself) sself = wself;
         if (!sself) return;
         if (sself->_occupied) {
-            // 占用兜底：渐进退避试探恢复。相机仍在前台时不主动抢设备；首次让出后
-            // 先等 8s，之后按 8→12→15s 递增封顶 15s。试探重建若又被占，enterOccupied
-            // 会保留计数并继续拉长间隔，杜绝 2 秒一次反复抢占前台相机。
-            NSUInteger n = sself->_occupiedAttempts;
-            NSTimeInterval cooldown = MIN(15.0, 8.0 + (double)n * 4.0);
-            if (MonoNow() - sself->_occupiedSince > cooldown) {
-                [sself exitOccupied];
+            // 让位占位态：不主动 startRunning 试探——相机仍占着设备时，startRunning 会
+            // 抢到且不会再收到二次中断，从而把前台相机挤掉。恢复只由手动「恢复推流」
+            // 入口（exitOccupied）触发；这里低频留一条日志便于观察。
+            NSTimeInterval now = MonoNow();
+            if (now - sself->_occupiedLastLog >= 10.0) {
+                sself->_occupiedLastLog = now;
+                SBDebug(@"[camdaemon] 占位中：等待手动恢复（相机仍可能占用后置）");
             }
         } else {
             [sself rebuildIfStale];

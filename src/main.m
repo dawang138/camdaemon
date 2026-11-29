@@ -62,6 +62,7 @@ static void CamDaemonSBInit(void) {
         g_http.frameAgeCheck = ^NSTimeInterval { return g_capture.frameAge; };
         g_http.audioOnSetter = ^(BOOL on) { [g_capture setAudioOn:on]; };
         g_http.qualitySetter = ^(NSString *q) { [g_capture setQuality:q]; };
+        g_http.fpsSetter = ^(int fps) { [g_capture setVideoFps:fps]; };
         g_http.zoomSetter = ^(CGFloat z) { [g_capture setZoomFactor:z]; };
         g_http.zoomRead = ^CGFloat { return g_capture.currentZoomFactor; };
         g_http.maxZoomRead = ^CGFloat { return g_capture.maxZoomFactor; };

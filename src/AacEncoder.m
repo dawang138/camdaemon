@@ -13,6 +13,7 @@
     NSUInteger _pending;
     int64_t _cursor;
 }
+- (OSStatus)supplyInput:(UInt32 *)ioNumPackets ioData:(AudioBufferList *)ioData;
 @end
 
 static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
@@ -113,7 +114,7 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
     UInt32 outPackets = 1;
     AudioStreamPacketDescription pktDesc;
     int64_t framePts = _cursor;  // 本帧起始样本号
-    OSStatus st = AudioConverterFillComplexBuffer(_converter, InputProc, self,
+    OSStatus st = AudioConverterFillComplexBuffer(_converter, InputProc, (__bridge void *)self,
                                                   &outPackets, &outAb, &pktDesc);
     if (st != noErr) {
         SBDebug(@"[aac] fillBuffer st=%d", (int)st);

@@ -24,12 +24,16 @@ CamDaemonSB_FILES := \
 	src/Config.m \
 	src/FrameStore.m \
 	src/AudioStore.m \
+	src/MediaStore.m \
+	src/H264Encoder.m \
+	src/AacEncoder.m \
 	src/CameraCapture.m \
 	src/HttpServer.m \
+	src/RtspServer.m \
 	src/Logger.m
 
 CamDaemonSB_CFLAGS := -fobjc-arc -std=c11 -Wall -Wno-deprecated-declarations
-CamDaemonSB_FRAMEWORKS := Foundation AVFoundation CoreGraphics CoreMedia CoreVideo UIKit AudioToolbox
+CamDaemonSB_FRAMEWORKS := Foundation AVFoundation CoreGraphics CoreMedia CoreVideo UIKit AudioToolbox VideoToolbox
 
 # 路线 B：注入 mediaserverd，hook hasBackgroundCameraAccess 恒 YES，解除后台摄像头吊销。
 MediaPatch_FILES := src/MediaPatch.m

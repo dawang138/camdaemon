@@ -41,6 +41,10 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, strong) AVCaptureDeviceInput *audioInput;
 @property (nonatomic, strong) AVCaptureAudioDataOutput *audioOutput;
 @property (nonatomic, strong) dispatch_queue_t delegateQueue;
+@property (nonatomic, strong) dispatch_queue_t encodeQueue;
+@property (nonatomic, strong) NSLock *pendingLock;
+@property (nonatomic, assign) CMSampleBufferRef pendingSample;
+@property (nonatomic, assign) BOOL encodeWorkerScheduled;
 @property (nonatomic, strong) dispatch_source_t retryTimer;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, assign) BOOL gotFrame;
@@ -67,6 +71,8 @@ static NSTimeInterval MonoNow(void) {
         _curAudioOn = config.audioOn;
         _curQuality = [config.quality copy];
         _curZoom = config.zoomFactor;
+        _encodeQueue = dispatch_queue_create("com.local.camdaemon.encode", DISPATCH_QUEUE_SERIAL);
+        _pendingLock = [[NSLock alloc] init];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(sessionStarted:)
                        name:AVCaptureSessionDidStartRunningNotification object:nil];
@@ -84,7 +90,7 @@ static NSTimeInterval MonoNow(void) {
 
         __weak __typeof__(self) wself = self;
         mediaStore.onRequestKeyFrame = ^{
-            dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{
+            dispatch_async(_encodeQueue ?: dispatch_get_main_queue(), ^{
                 __strong __typeof__(wself) sself = wself;
                 if (sself && sself->_h264) [sself->_h264 requestKeyFrame];
             });
@@ -229,9 +235,8 @@ static NSTimeInterval MonoNow(void) {
     _audioInput = nil;
     _audioOutput = nil;
 
-    [_h264 invalidate]; _h264 = nil;
+    [self resetVideoEncoder];
     [_aac invalidate]; _aac = nil;
-    _h264Ready = NO;
     _aacReady = NO;
 
     _session = [[AVCaptureSession alloc] init];
@@ -340,6 +345,22 @@ static NSTimeInterval MonoNow(void) {
 - (CGFloat)currentZoomFactor { return _videoDevice ? _videoDevice.videoZoomFactor : _config.zoomFactor; }
 - (CGFloat)maxZoomFactor { return _maxZoom > 0 ? _maxZoom : 5.0; }
 
+- (void)resetVideoEncoder {
+    // 视频编码器只在编码队列访问；重建/停止时用同步屏障清理，避免与 worker 并发。
+    void (^teardown)(void) = ^{
+        [_h264 invalidate]; _h264 = nil; _h264Ready = NO;
+        [_pendingLock lock];
+        if (_pendingSample) { CFRelease(_pendingSample); _pendingSample = NULL; }
+        _encodeWorkerScheduled = NO;
+        [_pendingLock unlock];
+    };
+    if (_encodeQueue) {
+        dispatch_sync(_encodeQueue, teardown);
+    } else {
+        teardown();
+    }
+}
+
 - (void)stop {
     if (_retryTimer) { dispatch_source_cancel(_retryTimer); _retryTimer = nil; }
     if (_session) [_session stopRunning];
@@ -348,9 +369,8 @@ static NSTimeInterval MonoNow(void) {
     _output = nil;
     _audioInput = nil;
     _audioOutput = nil;
-    [_h264 invalidate]; _h264 = nil;
+    [self resetVideoEncoder];
     [_aac invalidate]; _aac = nil;
-    _h264Ready = NO;
     _aacReady = NO;
     _running = NO;
 }
@@ -382,65 +402,107 @@ static NSTimeInterval MonoNow(void) {
                   CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
         }
 
-        int pw = (int)CVPixelBufferGetWidth(pixelBuffer);
-        int ph = (int)CVPixelBufferGetHeight(pixelBuffer);
+        // 采集回调只 retain 最新帧并投递到独立编码队列；H.264 提交与 JPEG 快照
+        // 都在编码队列串行消费，避免重活阻塞 AVCapture 回调节奏。
+        [self enqueueSample:sampleBuffer];
+    }
+}
 
-        // H.264 硬编（懒建），产物写入 MediaStore 供 RTSP 分发。
-        if (!_h264 && !_h264Ready) {
-            _h264Ready = YES;
-            H264Encoder *enc = [[H264Encoder alloc] init];
-            NSError *encErr = nil;
-            BOOL ok = [enc configureWithWidth:pw height:ph
-                                           fps:_config.videoFps
-                                       bitrate:_config.videoBitrate
-                                       profile:_config.videoProfile
-                                           gop:_config.gop
-                                         error:&encErr];
-            if (ok) {
-                __weak __typeof__(self) wself = self;
-                __weak H264Encoder *wenc = enc;
-                enc.onVideoSample = ^(NSData *nal, BOOL isKey, int64_t pts, int w, int h) {
-                    __strong __typeof__(wself) sself = wself;
-                    if (!sself) return;
-                    __strong H264Encoder *enc2 = wenc;
-                    if (sself.mediaStore.sps == nil && enc2.sps) sself.mediaStore.sps = enc2.sps;
-                    if (sself.mediaStore.pps == nil && enc2.pps) sself.mediaStore.pps = enc2.pps;
-                    VideoSample *sample = [[VideoSample alloc] init];
-                    sample.nal = nal;
-                    sample.isKey = isKey;
-                    sample.pts = pts;
-                    sample.width = w;
-                    sample.height = h;
-                    [sself.mediaStore setVideoSample:sample];
-                };
-                _h264 = enc;
-                SBDebug(@"[camdaemon] H264 编码器就绪 %dx%d @%d fps %d bps",
-                        pw, ph, _config.videoFps, _config.videoBitrate);
-            } else {
-                SBDebug(@"[camdaemon] H264 配置失败: %@", encErr.localizedDescription);
-                _h264 = nil;
+// 最新帧覆盖入队：旧帧直接释放，只保留待编码的最新一帧。
+- (void)enqueueSample:(CMSampleBufferRef)sampleBuffer {
+    [_pendingLock lock];
+    if (_pendingSample) { CFRelease(_pendingSample); _pendingSample = NULL; }
+    CFRetain(sampleBuffer);
+    _pendingSample = sampleBuffer;
+    BOOL schedule = !_encodeWorkerScheduled;
+    if (schedule) _encodeWorkerScheduled = YES;
+    [_pendingLock unlock];
+    if (schedule) dispatch_async(_encodeQueue, ^{ [self consumePendingSample]; });
+}
+
+// 编码队列 worker：取最新待编码帧，做 H.264 硬编与 JPEG 快照；期间若又来帧则继续调度。
+- (void)consumePendingSample {
+    [_pendingLock lock];
+    CMSampleBufferRef sb = _pendingSample;
+    _pendingSample = NULL;
+    [_pendingLock unlock];
+
+    if (!sb) {
+        [_pendingLock lock]; _encodeWorkerScheduled = NO; [_pendingLock unlock];
+        return;
+    }
+
+    @autoreleasepool {
+        CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sb);
+        if (pixelBuffer) {
+            int pw = (int)CVPixelBufferGetWidth(pixelBuffer);
+            int ph = (int)CVPixelBufferGetHeight(pixelBuffer);
+
+            // H.264 硬编（懒建），产物写入 MediaStore 供 RTSP 分发。
+            if (!_h264 && !_h264Ready) {
+                _h264Ready = YES;
+                H264Encoder *enc = [[H264Encoder alloc] init];
+                NSError *encErr = nil;
+                BOOL ok = [enc configureWithWidth:pw height:ph
+                                               fps:_config.videoFps
+                                           bitrate:_config.videoBitrate
+                                           profile:_config.videoProfile
+                                               gop:_config.gop
+                                             error:&encErr];
+                if (ok) {
+                    __weak __typeof__(self) wself = self;
+                    __weak H264Encoder *wenc = enc;
+                    enc.onVideoSample = ^(NSData *nal, BOOL isKey, int64_t pts, int w, int h) {
+                        __strong __typeof__(wself) sself = wself;
+                        if (!sself) return;
+                        __strong H264Encoder *enc2 = wenc;
+                        if (sself.mediaStore.sps == nil && enc2.sps) sself.mediaStore.sps = enc2.sps;
+                        if (sself.mediaStore.pps == nil && enc2.pps) sself.mediaStore.pps = enc2.pps;
+                        VideoSample *sample = [[VideoSample alloc] init];
+                        sample.nal = nal;
+                        sample.isKey = isKey;
+                        sample.pts = pts;
+                        sample.width = w;
+                        sample.height = h;
+                        [sself.mediaStore setVideoSample:sample];
+                    };
+                    _h264 = enc;
+                    SBDebug(@"[camdaemon] H264 编码器就绪 %dx%d @%d fps %d bps",
+                            pw, ph, _config.videoFps, _config.videoBitrate);
+                } else {
+                    SBDebug(@"[camdaemon] H264 配置失败: %@", encErr.localizedDescription);
+                    _h264 = nil;
+                }
             }
-        }
-        if (_h264) {
-            [_h264 encodeSampleBuffer:sampleBuffer];
-        }
+            if (_h264) {
+                [_h264 encodeSampleBuffer:sb];
+            }
 
-        // JPEG 快照降频：每 3 帧生成一张进 FrameStore，避免逐帧 CPU 编码阻塞视频回调节奏。
-        self.jpegTick++;
-        if (self.jpegTick % 3 == 0) {
-            NSData *jpeg = [self encodeJpeg:pixelBuffer
-                                    quality:_config.streamJpegQuality
-                                    maxWidth:_config.streamMaxWidth];
-            if (jpeg) {
-                Frame *frame = [[Frame alloc] init];
-                frame.jpeg = jpeg;
-                frame.width = pw;
-                frame.height = ph;
-                frame.capturedAt = [NSDate date];
-                [_store setFrame:frame];
+            // JPEG 快照降频：每 3 帧生成一张进 FrameStore，避免逐帧 CPU 编码阻塞视频回调节奏。
+            self.jpegTick++;
+            if (self.jpegTick % 3 == 0) {
+                NSData *jpeg = [self encodeJpeg:pixelBuffer
+                                        quality:_config.streamJpegQuality
+                                        maxWidth:_config.streamMaxWidth];
+                if (jpeg) {
+                    Frame *frame = [[Frame alloc] init];
+                    frame.jpeg = jpeg;
+                    frame.width = pw;
+                    frame.height = ph;
+                    frame.capturedAt = [NSDate date];
+                    [_store setFrame:frame];
+                }
             }
         }
     }
+
+    CFRelease(sb);
+
+    [_pendingLock lock];
+    BOOL more = (_pendingSample != NULL);
+    if (!more) _encodeWorkerScheduled = NO;
+    [_pendingLock unlock];
+    if (more) dispatch_async(_encodeQueue, ^{ [self consumePendingSample]; });
 }
 
 #pragma mark - 音频 PCM 转换

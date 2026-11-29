@@ -48,6 +48,7 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSUInteger retryCount;
 @property (nonatomic, assign) NSTimeInterval lastRebuildMono;
 @property (nonatomic, assign) NSTimeInterval lastEncodeMono;
+@property (nonatomic, assign) NSUInteger jpegTick;
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;
 @property (nonatomic, assign) CGFloat curZoom;
@@ -80,6 +81,14 @@ static NSTimeInterval MonoNow(void) {
                        name:UIApplicationDidBecomeActiveNotification object:nil];
         [nc addObserver:self selector:@selector(onForegroundWake:)
                        name:UIApplicationWillEnterForegroundNotification object:nil];
+
+        __weak __typeof__(self) wself = self;
+        mediaStore.onRequestKeyFrame = ^{
+            dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{
+                __strong __typeof__(wself) sself = wself;
+                if (sself && sself->_h264) [sself->_h264 requestKeyFrame];
+            });
+        };
     }
     return self;
 }
@@ -234,6 +243,17 @@ static NSTimeInterval MonoNow(void) {
     if (!device) return NO;
     _videoDevice = device;
     _maxZoom = device.maxAvailableVideoZoomFactor;
+
+    // 约束采集帧率到配置目标；系统按 activeFormat 实际支持范围 clamp。
+    int targetFps = MAX(1, _config.videoFps);
+    NSError *fpsErr = nil;
+    if ([device lockForConfiguration:&fpsErr]) {
+        device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
+        device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
+        [device unlockForConfiguration];
+    } else {
+        SBDebug(@"[camdaemon] 帧率约束锁定失败: %@", fpsErr.localizedDescription);
+    }
     SBDebug(@"[camdaemon] device: position=%ld uniqueID=%@ name=%@ activeFormat=%@ quality=%@ preset=%@ maxZoom=%.2f",
           (long)device.position, device.uniqueID, device.localizedName,
           device.activeFormat.formatDescription != nil ? @"yes" : @"no",
@@ -405,17 +425,20 @@ static NSTimeInterval MonoNow(void) {
             [_h264 encodeSampleBuffer:sampleBuffer];
         }
 
-        // JPEG 快照（/snapshot 沿用，独立快照档，不走压缩流）。
-        NSData *jpeg = [self encodeJpeg:pixelBuffer
-                                quality:_config.streamJpegQuality
-                                maxWidth:_config.streamMaxWidth];
-        if (jpeg) {
-            Frame *frame = [[Frame alloc] init];
-            frame.jpeg = jpeg;
-            frame.width = pw;
-            frame.height = ph;
-            frame.capturedAt = [NSDate date];
-            [_store setFrame:frame];
+        // JPEG 快照降频：每 3 帧生成一张进 FrameStore，避免逐帧 CPU 编码阻塞视频回调节奏。
+        self.jpegTick++;
+        if (self.jpegTick % 3 == 0) {
+            NSData *jpeg = [self encodeJpeg:pixelBuffer
+                                    quality:_config.streamJpegQuality
+                                    maxWidth:_config.streamMaxWidth];
+            if (jpeg) {
+                Frame *frame = [[Frame alloc] init];
+                frame.jpeg = jpeg;
+                frame.width = pw;
+                frame.height = ph;
+                frame.capturedAt = [NSDate date];
+                [_store setFrame:frame];
+            }
         }
     }
 }

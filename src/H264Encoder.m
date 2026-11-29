@@ -11,6 +11,7 @@
 }
 @property (nonatomic, copy, nullable) NSData *sps;
 @property (nonatomic, copy, nullable) NSData *pps;
+- (void)handleEncoded:(CMSampleBufferRef)sampleBuffer;
 @end
 
 static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
@@ -32,7 +33,7 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     _width = w;
     _height = h;
 
-    VTProfileLevelID profileLevel = [profile isEqualToString:@"main"]
+    CFStringRef profileLevel = CFStringCompare((__bridge CFStringRef)profile, CFSTR("main"), 0) == 0
         ? kVTProfileLevel_H264_Main_AutoLevel
         : kVTProfileLevel_H264_Baseline_AutoLevel;
 
@@ -47,9 +48,9 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     }
 
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_ProfileLevel, profileLevel);
-    VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate, @(bps));
-    VTSessionSetProperty(_session, kVTCompressionPropertyKey_ExpectedFrameRate, @(fps));
-    VTSessionSetProperty(_session, kVTCompressionPropertyKey_MaxKeyFrameInterval, @(gop));
+    VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFTypeRef)@(bps));
+    VTSessionSetProperty(_session, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef)@(fps));
+    VTSessionSetProperty(_session, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef)@(gop));
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CAVLC);
@@ -68,20 +69,6 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
 }
 
 - (void)handleEncoded:(CMSampleBufferRef)sb {
-    CMFormatDescriptionRef fd = CMSampleBufferGetFormatDescription(sb);
-    if (fd) {
-        CFArrayRef spsArr = CMFormatDescriptionGetExtension(fd, kCMFormatDescriptionExtension_SPS);
-        CFArrayRef ppsArr = CMFormatDescriptionGetExtension(fd, kCMFormatDescriptionExtension_PPS);
-        if (spsArr && CFArrayGetCount(spsArr) > 0) {
-            CFDataRef sps = CFArrayGetValueAtIndex(spsArr, 0);
-            if (sps) self.sps = (__bridge NSData *)sps;
-        }
-        if (ppsArr && CFArrayGetCount(ppsArr) > 0) {
-            CFDataRef pps = CFArrayGetValueAtIndex(ppsArr, 0);
-            if (pps) self.pps = (__bridge NSData *)pps;
-        }
-    }
-
     BOOL isSync = YES;
     CFArrayRef atts = CMSampleBufferGetSampleAttachmentsArray(sb, false);
     if (atts && CFArrayGetCount(atts) > 0) {
@@ -110,7 +97,16 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
         if (nalLen == 0 || off + nalLen > len) break;
         NSData *nal = [data subdataWithRange:NSMakeRange(off, nalLen)];
         off += nalLen;
-        if (self.onVideoSample) self.onVideoSample(nal, isSync, pts90, _width, _height);
+
+        // H.264 NAL type：7 = SPS，8 = PPS，单独缓存；其余（slice/IDR/AUD…）才上发媒体面。
+        int nalType = (int)([nal bytes] != NULL ? ((const uint8_t *)[nal bytes])[0] & 0x1F : 0);
+        if (nalType == 7) {
+            self.sps = nal;
+        } else if (nalType == 8) {
+            self.pps = nal;
+        } else if (self.onVideoSample) {
+            self.onVideoSample(nal, isSync, pts90, _width, _height);
+        }
     }
 }
 

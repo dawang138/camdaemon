@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 请求编码器尽快输出一个关键帧（IDR）。
 - (void)requestKeyFrame;
 
+/// 会话重建时清空旧 SPS/PPS 与最近帧，避免新档位沿用旧参数集。
+- (void)resetParameters;
+
 /// 注册观察者；handler 在编码回调线程触发，实现方需自行派发。返回注册令牌。
 - (id)addVideoObserver:(void (^)(VideoSample *sample))handler;
 - (id)addAudioObserver:(void (^)(AudioSample *sample))handler;

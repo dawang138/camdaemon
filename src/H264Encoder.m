@@ -21,7 +21,7 @@
 // 按 Annex-B 起始码（00 00 00 01 / 00 00 01）拆分出各 NAL。
 static NSArray<NSData *> *SplitAnnexB(const uint8_t *bytes, size_t len) {
     NSMutableArray<NSData *> *out = [NSMutableArray array];
-    NSMutableArray<NSUInteger> *starts = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *starts = [NSMutableArray array];
     for (size_t i = 0; i + 3 <= len; i++) {
         if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1) {
             [starts addObject:@(i + 3)];

@@ -45,15 +45,17 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
 
     AudioStreamBasicDescription inDesc = {0};
     inDesc.mFormatID = kAudioFormatLinearPCM;
-    inDesc.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved;
+    inDesc.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
     inDesc.mBitsPerChannel = 32;
     inDesc.mSampleRate = _srcRate;
     inDesc.mChannelsPerFrame = 1;
     inDesc.mFramesPerPacket = 1;
+    inDesc.mBytesPerFrame = 4;
+    inDesc.mBytesPerPacket = 4;
 
     AudioStreamBasicDescription outDesc = {0};
     outDesc.mFormatID = kAudioFormatMPEG4AAC;
-    outDesc.mFormatFlags = 0;  // AAC-LC 默认
+    outDesc.mFormatFlags = 2;  // kMPEG4AAC_LC
     outDesc.mSampleRate = _dstRate;
     outDesc.mChannelsPerFrame = 1;
     outDesc.mFramesPerPacket = AAC_FRAME_SAMPLES;

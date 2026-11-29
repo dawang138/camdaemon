@@ -8,15 +8,19 @@
 #import "Config.h"
 #import "FrameStore.h"
 #import "AudioStore.h"
+#import "MediaStore.h"
 #import "CameraCapture.h"
 #import "HttpServer.h"
+#import "RtspServer.h"
 #import "Logger.h"
 
 static Config       *g_config;
 static FrameStore   *g_store;
 static AudioStore   *g_audioStore;
+static MediaStore   *g_mediaStore;
 static CameraCapture *g_capture;
 static HttpServer    *g_http;
+static RtspServer   *g_rtsp;
 static BOOL          g_inited = NO;
 
 // dylib 被 ElleKit 注入 SpringBoard 后由构造函数入口装配，无需 main/RunLoop。
@@ -49,8 +53,11 @@ static void CamDaemonSBInit(void) {
         g_config = [Config defaultConfig];
         g_store = [[FrameStore alloc] init];
         g_audioStore = [[AudioStore alloc] init];
-        g_capture = [[CameraCapture alloc] initWithConfig:g_config store:g_store audioStore:g_audioStore];
+        g_mediaStore = [[MediaStore alloc] init];
+        g_capture = [[CameraCapture alloc] initWithConfig:g_config store:g_store
+                                                audioStore:g_audioStore mediaStore:g_mediaStore];
         g_http = [[HttpServer alloc] initWithConfig:g_config store:g_store audioStore:g_audioStore];
+        g_rtsp = [[RtspServer alloc] initWithConfig:g_config mediaStore:g_mediaStore];
         g_http.runningCheck = ^BOOL { return g_capture.isRunning; };
         g_http.frameAgeCheck = ^NSTimeInterval { return g_capture.frameAge; };
         g_http.audioOnSetter = ^(BOOL on) { [g_capture setAudioOn:on]; };
@@ -66,7 +73,11 @@ static void CamDaemonSBInit(void) {
         if (![g_http start:&err]) {
             SBDebug(@"[camdaemon] HTTP 启动失败: %@", err.localizedDescription);
         }
+        if (![g_rtsp start:&err]) {
+            SBDebug(@"[camdaemon] RTSP 启动失败: %@", err.localizedDescription);
+        }
 
-        SBDebug(@"[camdaemon] 已启动，监听 %@:%d", g_config.listenHost, g_config.listenPort);
+        SBDebug(@"[camdaemon] 已启动，HTTP %@:%d，RTSP %d%s",
+                g_config.listenHost, g_config.listenPort, g_config.rtspPort, g_config.rtspPath.UTF8String);
     }
 }

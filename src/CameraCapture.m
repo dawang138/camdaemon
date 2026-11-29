@@ -59,6 +59,7 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) BOOL curAudioOn;
 @property (nonatomic, copy) NSString *curQuality;
 @property (nonatomic, assign) CGFloat curZoom;
+@property (nonatomic, assign) int curFps;
 @property (nonatomic, strong) NSLock *statsLock;
 @property (nonatomic, assign) NSUInteger capCount;
 @property (nonatomic, assign) NSTimeInterval capWindowStart;
@@ -85,6 +86,7 @@ static NSTimeInterval MonoNow(void) {
         _curAudioOn = config.audioOn;
         _curQuality = [config.quality copy];
         _curZoom = config.zoomFactor;
+        _curFps = MAX(1, config.videoFps);
         _encodeQueue = dispatch_queue_create("com.local.camdaemon.encode", DISPATCH_QUEUE_SERIAL);
         _jpegQueue = dispatch_queue_create("com.local.camdaemon.jpeg", DISPATCH_QUEUE_SERIAL);
         _pendingLock = [[NSLock alloc] init];
@@ -352,11 +354,35 @@ static NSTimeInterval MonoNow(void) {
     _videoDevice = device;
     _maxZoom = device.maxAvailableVideoZoomFactor;
 
-    // 仅约束采集帧率上限（Min）；不强制恒定帧率下限（Max），避免系统把 format 钳到低帧率。
-    int targetFps = MAX(1, _config.videoFps);
+    // 按目标帧率挑选采集格式：遍历 formats 的帧率范围（不依赖被裁剪的尺寸枚举 API），
+    // 选中支持目标帧率的第一个格式；再用 min/max frame duration 锁定恒定帧率。
+    int targetFps = MAX(1, _curFps);
     NSError *fpsErr = nil;
     if ([device lockForConfiguration:&fpsErr]) {
+        NSMutableArray<NSString *> *rangeLog = [NSMutableArray array];
+        AVCaptureDeviceFormat *picked = nil;
+        for (NSUInteger i = 0; i < device.formats.count; i++) {
+            AVCaptureDeviceFormat *fmt = device.formats[i];
+            NSMutableArray<NSString *> *ranges = [NSMutableArray array];
+            BOOL supports = NO;
+            for (AVFrameRateRange *r in fmt.videoSupportedFrameRateRanges) {
+                [ranges addObject:[NSString stringWithFormat:@"%.0f~%.0f", r.minFrameRate, r.maxFrameRate]];
+                if (r.maxFrameRate >= targetFps) supports = YES;
+            }
+            [rangeLog addObject:[NSString stringWithFormat:@"#%lu[%@]",
+                                 (unsigned long)i, [ranges componentsJoinedByString:@","]]];
+            if (!picked && supports) picked = fmt;
+        }
+        SBDebug(@"[camdaemon] 后置 formats 帧率: %@", [rangeLog componentsJoinedByString:@" "]);
+
+        if (picked) {
+            device.activeFormat = picked;
+            SBDebug(@"[camdaemon] 选中支持 %d fps 的采集格式", targetFps);
+        } else {
+            SBDebug(@"[camdaemon] 无支持 %d fps 的格式，沿用默认格式", targetFps);
+        }
         device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
+        device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
         [device unlockForConfiguration];
     } else {
         SBDebug(@"[camdaemon] 帧率约束锁定失败: %@", fpsErr.localizedDescription);
@@ -442,6 +468,16 @@ static NSTimeInterval MonoNow(void) {
     _curZoom = zoom;
     [Config setZoomFactor:zoom];
     dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{ [self applyZoom]; });
+}
+
+- (void)setVideoFps:(int)fps {
+    if (fps <= 0) return;
+    if (_curFps == fps) return;   // 帧率未变，避免重复重建会话
+    _curFps = fps;
+    [Config setVideoFps:fps];
+    SBDebug(@"[camdaemon] 视频帧率 -> %d fps（重建会话）", fps);
+    if (!_delegateQueue) { [self rebuildSession]; return; }
+    dispatch_async(_delegateQueue, ^{ [self rebuildSession]; });
 }
 
 - (CGFloat)currentZoomFactor { return _videoDevice ? _videoDevice.videoZoomFactor : _config.zoomFactor; }
@@ -553,7 +589,7 @@ static NSTimeInterval MonoNow(void) {
                 H264Encoder *enc = [[H264Encoder alloc] init];
                 NSError *encErr = nil;
                 BOOL ok = [enc configureWithWidth:pw height:ph
-                                               fps:_config.videoFps
+                                               fps:_curFps
                                            bitrate:_config.videoBitrate
                                            profile:_config.videoProfile
                                                gop:_config.gop
@@ -578,7 +614,7 @@ static NSTimeInterval MonoNow(void) {
                     };
                     _h264 = enc;
                     SBDebug(@"[camdaemon] H264 编码器就绪 %dx%d @%d fps %d bps",
-                            pw, ph, _config.videoFps, _config.videoBitrate);
+                            pw, ph, _curFps, _config.videoBitrate);
                 } else {
                     SBDebug(@"[camdaemon] H264 配置失败: %@", encErr.localizedDescription);
                     _h264 = nil;

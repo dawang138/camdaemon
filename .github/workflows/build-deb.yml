@@ -1,10 +1,8 @@
 name: build-camdaemon
 
 # 在 macOS runner 上编译 rootless 安装包；本机 Win 不参与编译。
-# 触发：推送到 main，或在 Actions 页面手动触发。
+# 触发：仅手动在 Actions 页面 dispatch（同步源码不自动出包，避免逐文件提交触发多次构建）。
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:

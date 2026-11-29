@@ -115,11 +115,12 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     if (fd) {
         CMVideoFormatDescriptionRef vfd = (CMVideoFormatDescriptionRef)fd;
         const uint8_t *spsPtr = NULL; size_t spsLen = 0; size_t spsCount = 0;
-        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 0, &spsPtr, &spsLen, &spsCount) == noErr && spsLen > 0) {
+        int nalHdrLen = 0;
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 0, &spsPtr, &spsLen, &spsCount, &nalHdrLen) == noErr && spsLen > 0) {
             self.sps = [NSData dataWithBytes:spsPtr length:spsLen];
         }
         const uint8_t *ppsPtr = NULL; size_t ppsLen = 0; size_t ppsCount = 0;
-        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 1, &ppsPtr, &ppsLen, &ppsCount) == noErr && ppsLen > 0) {
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(vfd, 1, &ppsPtr, &ppsLen, &ppsCount, NULL) == noErr && ppsLen > 0) {
             self.pps = [NSData dataWithBytes:ppsPtr length:ppsLen];
         }
         if (_diagCount < 2) {

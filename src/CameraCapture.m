@@ -151,7 +151,7 @@ static NSTimeInterval MonoNow(void) {
     if (_occupied) return;
     _occupied = YES;
     _occupiedSince = MonoNow();
-    _occupiedAttempts = 0;
+    // 保留连续失败计数，供渐进退避；成功出帧后在采集回调里清零。
     SBDebug(@"[camdaemon] 摄像头让位：%@", reason);
     if (_session) { [_session stopRunning]; }
     _session = nil;
@@ -284,8 +284,8 @@ static NSTimeInterval MonoNow(void) {
         if (sself->_occupied) {
             // 占用兜底：渐进退避试探恢复。首次让出 2s 即探一次；若重建后仍被占用，
             // 退避按 2→4→6→8s 递增封顶，避免相机仍在前台时高频反复重建会话抖动。
-            NSUInteger idx = MAX(1UL, sself->_occupiedAttempts);
-            NSTimeInterval cooldown = MIN(8.0, 2.0 + (double)(idx - 1) * 2.0);
+            NSUInteger n = sself->_occupiedAttempts;
+            NSTimeInterval cooldown = MIN(8.0, 2.0 + (double)n * 2.0);
             if (MonoNow() - sself->_occupiedSince > cooldown) {
                 [sself exitOccupied];
             }

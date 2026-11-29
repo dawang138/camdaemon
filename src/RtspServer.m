@@ -145,6 +145,8 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
 - (void)startStreaming {
     if (_active) return;
     _active = YES;
+    // 新会话接入：请求编码器下一帧输出 IDR，缩短等待关键帧的花屏时间。
+    [_mediaStore requestKeyFrame];
     __weak __typeof__(self) wself = self;
     if (_videoClientPort > 0) {
         _videoObserver = [_mediaStore addVideoObserver:^(VideoSample *s) {
@@ -320,70 +322,96 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
 #pragma mark - 信令处理
 
 - (void)handleConnection:(int)fd peerIp:(NSString *)peerIp {
+    NSMutableData *accum = [NSMutableData data];
+    NSString *currentSid = nil;
+    BOOL teardown = NO;
+    NSData *delim = [NSData dataWithBytes:"\r\n\r\n" length:4];
     char buf[8192];
     while (_running) {
-        ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+        ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
-        buf[n] = 0;
-        NSString *req = [NSString stringWithUTF8String:buf];
-        NSArray<NSString *> *lines = [req componentsSeparatedByString:@"\r\n"];
-        if (lines.count == 0) break;
+        [accum appendBytes:buf length:n];
 
-        NSArray<NSString *> *first = [lines[0] componentsSeparatedByString:@" "];
-        if (first.count < 3) break;
-        NSString *method = first[0];
-        NSString *url = first[1];
+        // 缓冲内可能含多个请求（管线化），循环切出完整请求头逐个处理。
+        while (YES) {
+            NSRange endR = [accum rangeOfData:delim options:0 range:NSMakeRange(0, accum.length)];
+            if (endR.location == NSNotFound) break;
+            NSUInteger headerLen = endR.location + 4;
+            NSString *header = [[NSString alloc] initWithBytes:accum.bytes length:endR.location
+                                                      encoding:NSUTF8StringEncoding];
+            [accum replaceBytesInRange:NSMakeRange(0, headerLen) withBytes:NULL length:0];
 
-        NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-        for (NSUInteger i = 1; i < lines.count; i++) {
-            NSRange c = [lines[i] rangeOfString:@":"];
-            if (c.location == NSNotFound) continue;
-            NSString *k = [[lines[i] substringToIndex:c.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-            NSString *v = [[lines[i] substringFromIndex:c.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-            headers[k.lowercaseString] = v;
-        }
-        NSString *cseq = headers[@"cseq"] ?: @"0";
-        NSString *sessionHeader = headers[@"session"];
+            NSArray<NSString *> *lines = [header componentsSeparatedByString:@"\r\n"];
+            if (lines.count == 0) continue;
+            NSArray<NSString *> *first = [lines[0] componentsSeparatedByString:@" "];
+            if (first.count < 3) continue;
+            NSString *method = first[0];
+            NSString *url = first[1];
 
-        __block RtspSession *session = nil;
-        if (sessionHeader.length) {
-            dispatch_sync(_queue, ^{ session = _sessions[sessionHeader]; });
-        }
-
-        if ([method isEqualToString:@"OPTIONS"]) {
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil
-                extra:@"Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"];
-        } else if ([method isEqualToString:@"DESCRIBE"]) {
-            NSString *sdp = [self buildSDP];
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:sdp contentType:@"application/sdp" extra:nil];
-        } else if ([method isEqualToString:@"SETUP"]) {
-            int trackId = [self trackIdFromUrl:url];
-            int clientPort = [self clientPortFromTransport:headers[@"transport"]];
-            if (!session) {
-                NSString *sid = [[NSUUID UUID].UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
-                session = [[RtspSession alloc] initWithSessionId:sid peerIp:peerIp config:_config mediaStore:_mediaStore];
-                dispatch_sync(_queue, ^{ _sessions[sid] = session; });
-                sessionHeader = sid;
+            NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+            for (NSUInteger i = 1; i < lines.count; i++) {
+                NSRange c = [lines[i] rangeOfString:@":"];
+                if (c.location == NSNotFound) continue;
+                NSString *k = [[lines[i] substringToIndex:c.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                NSString *v = [[lines[i] substringFromIndex:c.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                headers[k.lowercaseString] = v;
             }
-            [session setupTrack:trackId clientPort:clientPort];
-            int serverPort = trackId == 0 ? session->_videoServerPort : session->_audioServerPort;
-            NSString *extra = [NSString stringWithFormat:
-                @"Transport: RTP/AVP;unicast;client_port=%d-%d;server_port=%d-%d\r\nSession: %@\r\n",
-                clientPort, clientPort + 1, serverPort, serverPort + 1, sessionHeader];
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:extra];
-        } else if ([method isEqualToString:@"PLAY"]) {
-            [session startStreaming];
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
-        } else if ([method isEqualToString:@"TEARDOWN"]) {
-            [session stopStreaming];
-            if (sessionHeader) {
-                dispatch_sync(_queue, ^{ [_sessions removeObjectForKey:sessionHeader]; });
+            NSString *cseq = headers[@"cseq"] ?: @"0";
+            NSString *sessionHeader = headers[@"session"];
+
+            __block RtspSession *session = nil;
+            if (sessionHeader.length) {
+                dispatch_sync(_queue, ^{ session = _sessions[sessionHeader]; });
             }
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
-            break;
-        } else {
-            [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
+
+            if ([method isEqualToString:@"OPTIONS"]) {
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil
+                    extra:@"Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"];
+            } else if ([method isEqualToString:@"DESCRIBE"]) {
+                NSString *sdp = [self buildSDP];
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:sdp contentType:@"application/sdp" extra:nil];
+            } else if ([method isEqualToString:@"SETUP"]) {
+                int trackId = [self trackIdFromUrl:url];
+                int clientPort = [self clientPortFromTransport:headers[@"transport"]];
+                if (!session) {
+                    NSString *sid = [[NSUUID UUID].UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+                    session = [[RtspSession alloc] initWithSessionId:sid peerIp:peerIp config:_config mediaStore:_mediaStore];
+                    dispatch_sync(_queue, ^{ _sessions[sid] = session; });
+                    sessionHeader = sid;
+                }
+                [session setupTrack:trackId clientPort:clientPort];
+                int serverPort = trackId == 0 ? session->_videoServerPort : session->_audioServerPort;
+                NSString *extra = [NSString stringWithFormat:
+                    @"Transport: RTP/AVP;unicast;client_port=%d-%d;server_port=%d-%d\r\nSession: %@\r\n",
+                    clientPort, clientPort + 1, serverPort, serverPort + 1, sessionHeader];
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:extra];
+            } else if ([method isEqualToString:@"PLAY"]) {
+                [session startStreaming];
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
+            } else if ([method isEqualToString:@"TEARDOWN"]) {
+                [session stopStreaming];
+                if (sessionHeader) {
+                    dispatch_sync(_queue, ^{ [_sessions removeObjectForKey:sessionHeader]; });
+                }
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
+                teardown = YES;
+            } else {
+                [self writeResponse:fd cseq:cseq session:sessionHeader body:nil contentType:nil extra:nil];
+            }
+
+            if (sessionHeader.length) currentSid = sessionHeader;
+            if (teardown) break;
         }
+
+        if (teardown) break;
+    }
+
+    // 连接异常断开：清理尚未 TEARDOWN 的会话，避免僵尸会话占端口。
+    if (currentSid.length) {
+        dispatch_sync(_queue, ^{
+            RtspSession *s = _sessions[currentSid];
+            if (s) { [s stopStreaming]; [_sessions removeObjectForKey:currentSid]; }
+        });
     }
     close(fd);
 }

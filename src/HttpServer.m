@@ -161,6 +161,8 @@ static NSString *const kBoundary = @"camdaemonframe";
             @"maxZoom": @(self.maxZoomRead ? self.maxZoomRead() : 5.0),
             @"lastFrameAt": [self isoDate:f.capturedAt] ?: [NSNull null],
             @"frameAgeSeconds": @(isfinite(age) ? round(age * 10) / 10 : -1),
+            @"captureFps": @(self.captureFpsRead ? round(self.captureFpsRead() * 10) / 10 : 0),
+            @"encodeFps": @(self.encodeFpsRead ? round(self.encodeFpsRead() * 10) / 10 : 0),
             @"stale": @(stale)
         },
         @"audio": @{

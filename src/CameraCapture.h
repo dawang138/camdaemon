@@ -4,12 +4,16 @@
 @class Config;
 @class FrameStore;
 @class AudioStore;
+@class MediaStore;
 
-/// 后置摄像头采集会话：AVFoundation 出帧，编码 JPEG 写入 FrameStore；
-/// 音频采集写入 AudioStore。流与快照共用同一会话、同一最新帧。
+/// 后置摄像头采集会话：AVFoundation 出帧，H.264/AAC 编码写入 MediaStore；
+/// JPEG 快照写入 FrameStore，音频 PCM 写入 AudioStore（兼容旧 /audio）。
 @interface CameraCapture : NSObject
 
-- (instancetype)initWithConfig:(Config *)config store:(FrameStore *)store audioStore:(AudioStore *)audioStore;
+- (instancetype)initWithConfig:(Config *)config
+                          store:(FrameStore *)store
+                     audioStore:(AudioStore *)audioStore
+                    mediaStore:(MediaStore *)mediaStore;
 
 /// 启动采集会话。成功返回 YES；失败通过 error 带出原因。
 - (BOOL)start:(NSError **)error;

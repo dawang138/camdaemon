@@ -412,8 +412,8 @@ static NSTimeInterval MonoNow(void) {
                   CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
         }
 
-        // 采集回调只 retain 最新帧并投递到独立编码队列；H.264 提交与 JPEG 快照
-        // 都在编码队列串行消费，避免重活阻塞 AVCapture 回调节奏。
+        // 采集回调只 retain 最新帧并投递到独立编码队列；H.264 在编码队列消费，
+        // JPEG 快照另投独立队列，避免重活阻塞 AVCapture 回调节奏。
         [self enqueueSample:sampleBuffer];
     }
 }

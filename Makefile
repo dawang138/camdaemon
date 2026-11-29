@@ -32,11 +32,11 @@ CamDaemonSB_FILES := \
 	src/RtspServer.m \
 	src/Logger.m
 
-CamDaemonSB_CFLAGS := -fobjc-arc -std=c11 -Wall -Wno-deprecated-declarations
+CamDaemonSB_CFLAGS := -fobjc-arc -std=c11 -Wall -Wno-deprecated-declarations -Wno-nullability-completeness
 CamDaemonSB_FRAMEWORKS := Foundation AVFoundation CoreGraphics CoreMedia CoreVideo UIKit AudioToolbox VideoToolbox
 
 # 路线 B：注入 mediaserverd，hook hasBackgroundCameraAccess 恒 YES，解除后台摄像头吊销。
 MediaPatch_FILES := src/MediaPatch.m
-MediaPatch_CFLAGS := -fobjc-arc -std=c11 -Wall -Wno-deprecated-declarations
+MediaPatch_CFLAGS := -fobjc-arc -std=c11 -Wall -Wno-deprecated-declarations -Wno-nullability-completeness
 
 include $(THEOS)/makefiles/tweak.mk

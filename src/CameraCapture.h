@@ -29,8 +29,6 @@
 - (void)setAudioOn:(BOOL)on;
 /// 运行时切换采集分辨率档位（480/720/1080/photo），重建会话。
 - (void)setQuality:(NSString *)quality;
-/// 运行时切换视频帧率（30/60），持久化配置并重建会话。
-- (void)setVideoFps:(int)fps;
 /// 运行时设置手机端变焦系数（数码裁切），不重建会话。
 - (void)setZoomFactor:(CGFloat)zoom;
 /// 当前变焦系数与设备支持的最大变焦。

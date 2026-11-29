@@ -8,11 +8,35 @@
     VTCompressionSessionRef _session;
     int _width;
     int _height;
+    NSData *_sps;
+    NSData *_pps;
+    NSUInteger _diagCount;
 }
 @property (nonatomic, copy, nullable) NSData *sps;
 @property (nonatomic, copy, nullable) NSData *pps;
 - (void)handleEncoded:(CMSampleBufferRef)sampleBuffer;
+- (void)dispatchNal:(NSData *)nal isSync:(BOOL)isSync pts90:(int64_t)pts90;
 @end
+
+// 按 Annex-B 起始码（00 00 00 01 / 00 00 01）拆分出各 NAL。
+static NSArray<NSData *> *SplitAnnexB(const uint8_t *bytes, size_t len) {
+    NSMutableArray<NSData *> *out = [NSMutableArray array];
+    NSMutableArray<NSUInteger> *starts = [NSMutableArray array];
+    for (size_t i = 0; i + 3 <= len; i++) {
+        if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1) {
+            [starts addObject:@(i + 3)];
+        } else if (i + 4 <= len && bytes[i] == 0 && bytes[i + 1] == 0 &&
+                   bytes[i + 2] == 0 && bytes[i + 3] == 1) {
+            [starts addObject:@(i + 4)];
+        }
+    }
+    for (NSUInteger k = 0; k < starts.count; k++) {
+        NSUInteger s = [starts[k] unsignedIntegerValue];
+        NSUInteger e = (k + 1 < starts.count) ? [starts[k + 1] unsignedIntegerValue] - 4 : len;
+        if (e > s) [out addObject:[NSData dataWithBytes:bytes + s length:e - s]];
+    }
+    return out;
+}
 
 static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
                            VTEncodeInfoFlags flags, CMSampleBufferRef sampleBuffer) {
@@ -22,6 +46,9 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
 }
 
 @implementation H264Encoder
+
+@synthesize sps = _sps;
+@synthesize pps = _pps;
 
 - (void)dealloc {
     [self invalidate];
@@ -89,24 +116,46 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     CMTime pts = CMSampleBufferGetPresentationTimeStamp(sb);
     int64_t pts90 = pts.timescale > 0 ? (int64_t)(pts.value * 90000.0 / pts.timescale) : 0;
 
-    NSUInteger off = 0;
-    while (off + 4 <= len) {
-        uint32_t nalLen = ((uint32_t)bytes[off] << 24) | ((uint32_t)bytes[off + 1] << 16) |
-                          ((uint32_t)bytes[off + 2] << 8) | bytes[off + 3];
-        off += 4;
-        if (nalLen == 0 || off + nalLen > len) break;
-        NSData *nal = [data subdataWithRange:NSMakeRange(off, nalLen)];
-        off += nalLen;
+    // 判断码流封装：Annex-B 起始码 或 AVCC 长度前缀。
+    BOOL annexB = (len >= 3 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1) ||
+                  (len >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 1);
 
-        // H.264 NAL type：7 = SPS，8 = PPS，单独缓存；其余（slice/IDR/AUD…）才上发媒体面。
-        int nalType = (int)([nal bytes] != NULL ? ((const uint8_t *)[nal bytes])[0] & 0x1F : 0);
-        if (nalType == 7) {
-            self.sps = nal;
-        } else if (nalType == 8) {
-            self.pps = nal;
-        } else if (self.onVideoSample) {
-            self.onVideoSample(nal, isSync, pts90, _width, _height);
+    if (annexB) {
+        NSArray<NSData *> *nals = SplitAnnexB(bytes, len);
+        for (NSData *nal in nals) [self dispatchNal:nal isSync:isSync pts90:pts90];
+    } else {
+        NSUInteger off = 0;
+        while (off + 4 <= len) {
+            uint32_t nalLen = ((uint32_t)bytes[off] << 24) | ((uint32_t)bytes[off + 1] << 16) |
+                              ((uint32_t)bytes[off + 2] << 8) | bytes[off + 3];
+            off += 4;
+            if (nalLen == 0 || off + nalLen > len) break;
+            NSData *nal = [data subdataWithRange:NSMakeRange(off, nalLen)];
+            off += nalLen;
+            [self dispatchNal:nal isSync:isSync pts90:pts90];
         }
+    }
+}
+
+- (void)dispatchNal:(NSData *)nal isSync:(BOOL)isSync pts90:(int64_t)pts90 {
+    if (nal.length == 0) return;
+    int nalType = ((const uint8_t *)nal.bytes)[0] & 0x1F;
+    if (_diagCount < 12) {
+        SBDebug(@"[h264] nal type=%d len=%lu sync=%d", nalType, (unsigned long)nal.length, (int)isSync);
+        _diagCount++;
+    }
+    // H.264 NAL type：7 = SPS，8 = PPS，单独缓存；关键帧时随码流带上 SPS/PPS（in-band），
+    // 其余 slice/IDR/AUD… 才上发媒体面。
+    if (nalType == 7) {
+        self.sps = nal;
+        SBDebug(@"[h264] SPS cached len=%lu", (unsigned long)nal.length);
+        if (isSync && self.onVideoSample) self.onVideoSample(nal, YES, pts90, _width, _height);
+    } else if (nalType == 8) {
+        self.pps = nal;
+        SBDebug(@"[h264] PPS cached len=%lu", (unsigned long)nal.length);
+        if (isSync && self.onVideoSample) self.onVideoSample(nal, YES, pts90, _width, _height);
+    } else if (self.onVideoSample) {
+        self.onVideoSample(nal, isSync, pts90, _width, _height);
     }
 }
 

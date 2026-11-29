@@ -54,5 +54,7 @@
 + (void)setQuality:(NSString *)quality;
 /// 持久化变焦系数。
 + (void)setZoomFactor:(CGFloat)zoom;
+/// 持久化视频帧率（30 / 60）。
++ (void)setVideoFps:(int)fps;
 
 @end

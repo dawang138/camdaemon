@@ -2,6 +2,9 @@
 #import "Config.h"
 #import "FrameStore.h"
 #import "AudioStore.h"
+#import "MediaStore.h"
+#import "H264Encoder.h"
+#import "AacEncoder.h"
 #import "Logger.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -25,6 +28,11 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, strong) Config *config;
 @property (nonatomic, strong) FrameStore *store;
 @property (nonatomic, strong) AudioStore *audioStore;
+@property (nonatomic, strong) MediaStore *mediaStore;
+@property (nonatomic, strong) H264Encoder *h264;
+@property (nonatomic, strong) AacEncoder *aac;
+@property (nonatomic, assign) BOOL h264Ready;
+@property (nonatomic, assign) BOOL aacReady;
 @property (nonatomic, strong) AVCaptureSession *session;
 @property (nonatomic, strong) AVCaptureDeviceInput *input;
 @property (nonatomic, weak) AVCaptureDevice *videoDevice;
@@ -47,12 +55,14 @@ static NSTimeInterval MonoNow(void) {
 
 @implementation CameraCapture
 
-- (instancetype)initWithConfig:(Config *)config store:(FrameStore *)store audioStore:(AudioStore *)audioStore {
+- (instancetype)initWithConfig:(Config *)config store:(FrameStore *)store
+                     audioStore:(AudioStore *)audioStore mediaStore:(MediaStore *)mediaStore {
     self = [super init];
     if (self) {
         _config = config;
         _store = store;
         _audioStore = audioStore;
+        _mediaStore = mediaStore;
         _curAudioOn = config.audioOn;
         _curQuality = [config.quality copy];
         _curZoom = config.zoomFactor;
@@ -210,6 +220,11 @@ static NSTimeInterval MonoNow(void) {
     _audioInput = nil;
     _audioOutput = nil;
 
+    [_h264 invalidate]; _h264 = nil;
+    [_aac invalidate]; _aac = nil;
+    _h264Ready = NO;
+    _aacReady = NO;
+
     _session = [[AVCaptureSession alloc] init];
     NSString *preset = [Config presetForQuality:_config.quality];
     if ([_session canSetSessionPreset:preset]) _session.sessionPreset = preset;
@@ -313,6 +328,10 @@ static NSTimeInterval MonoNow(void) {
     _output = nil;
     _audioInput = nil;
     _audioOutput = nil;
+    [_h264 invalidate]; _h264 = nil;
+    [_aac invalidate]; _aac = nil;
+    _h264Ready = NO;
+    _aacReady = NO;
     _running = NO;
 }
 
@@ -331,9 +350,10 @@ static NSTimeInterval MonoNow(void) {
         CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
         if (!pixelBuffer) return;
 
-        // 节流到约 10fps：丢弃摄像头回调中多余的帧，降低 SB 进程编码与内存压力。
+        // 按配置帧率节流：丢弃摄像头回调中多余的帧，降低编码与内存压力。
         NSTimeInterval nowMono = MonoNow();
-        if (nowMono - _lastEncodeMono < 0.10) return;
+        double frameInterval = 1.0 / MAX(1, _config.videoFps);
+        if (nowMono - _lastEncodeMono < frameInterval) return;
         _lastEncodeMono = nowMono;
 
         if (!_gotFrame) {
@@ -342,17 +362,59 @@ static NSTimeInterval MonoNow(void) {
                   CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
         }
 
+        int pw = (int)CVPixelBufferGetWidth(pixelBuffer);
+        int ph = (int)CVPixelBufferGetHeight(pixelBuffer);
+
+        // H.264 硬编（懒建），产物写入 MediaStore 供 RTSP 分发。
+        if (!_h264 && !_h264Ready) {
+            _h264Ready = YES;
+            H264Encoder *enc = [[H264Encoder alloc] init];
+            NSError *encErr = nil;
+            BOOL ok = [enc configureWithWidth:pw height:ph
+                                           fps:_config.videoFps
+                                       bitrate:_config.videoBitrate
+                                       profile:_config.videoProfile
+                                           gop:_config.gop
+                                         error:&encErr];
+            if (ok) {
+                __weak typeof(self) wself = self;
+                enc.onVideoSample = ^(NSData *nal, BOOL isKey, int64_t pts, int w, int h) {
+                    __strong typeof(wself) sself = wself;
+                    if (!sself) return;
+                    if (sself.mediaStore.sps == nil && enc.sps) sself.mediaStore.sps = enc.sps;
+                    if (sself.mediaStore.pps == nil && enc.pps) sself.mediaStore.pps = enc.pps;
+                    VideoSample *sample = [[VideoSample alloc] init];
+                    sample.nal = nal;
+                    sample.isKey = isKey;
+                    sample.pts = pts;
+                    sample.width = w;
+                    sample.height = h;
+                    [sself.mediaStore setVideoSample:sample];
+                };
+                _h264 = enc;
+                SBDebug(@"[camdaemon] H264 编码器就绪 %dx%d @%d fps %d bps",
+                        pw, ph, _config.videoFps, _config.videoBitrate);
+            } else {
+                SBDebug(@"[camdaemon] H264 配置失败: %@", encErr.localizedDescription);
+                _h264 = nil;
+            }
+        }
+        if (_h264) {
+            [_h264 encodeSampleBuffer:sampleBuffer];
+        }
+
+        // JPEG 快照（/snapshot 沿用，独立快照档，不走压缩流）。
         NSData *jpeg = [self encodeJpeg:pixelBuffer
                                 quality:_config.streamJpegQuality
                                 maxWidth:_config.streamMaxWidth];
-        if (!jpeg) return;
-
-        Frame *frame = [[Frame alloc] init];
-        frame.jpeg = jpeg;
-        frame.width = (int)CVPixelBufferGetWidth(pixelBuffer);
-        frame.height = (int)CVPixelBufferGetHeight(pixelBuffer);
-        frame.capturedAt = [NSDate date];
-        [_store setFrame:frame];
+        if (jpeg) {
+            Frame *frame = [[Frame alloc] init];
+            frame.jpeg = jpeg;
+            frame.width = pw;
+            frame.height = ph;
+            frame.capturedAt = [NSDate date];
+            [_store setFrame:frame];
+        }
     }
 }
 
@@ -409,6 +471,40 @@ static NSTimeInterval MonoNow(void) {
         }
         if (inCh > 1) acc /= (float)inCh;
         [mono addObject:@(acc)];
+    }
+
+    // AAC 编码（懒建），raw AAC 帧写入 MediaStore 供 RTSP 分发。
+    if (mono.count > 0) {
+        float *fbuf = (float *)malloc(mono.count * sizeof(float));
+        for (NSUInteger i = 0; i < mono.count; i++) {
+            fbuf[i] = [mono[i] floatValue];
+        }
+        if (!_aac && !_aacReady) {
+            _aacReady = YES;
+            AacEncoder *aac = [[AacEncoder alloc] init];
+            NSError *aErr = nil;
+            BOOL ok = [aac configureWithSrcRate:inRate dstRate:_config.aacSampleRate
+                                      channels:1 bitrate:_config.aacBitrate error:&aErr];
+            if (ok) {
+                __weak typeof(self) wself = self;
+                aac.onAudioSample = ^(NSData *aacData, int64_t pts) {
+                    AudioSample *sample = [[AudioSample alloc] init];
+                    sample.aac = aacData;
+                    sample.pts = pts;
+                    [wself.mediaStore setAudioSample:sample];
+                };
+                _aac = aac;
+                SBDebug(@"[camdaemon] AAC 编码器就绪 %d->%d Hz %d bps",
+                        inRate, _config.aacSampleRate, _config.aacBitrate);
+            } else {
+                SBDebug(@"[camdaemon] AAC 配置失败: %@", aErr.localizedDescription);
+                _aac = nil;
+            }
+        }
+        if (_aac) {
+            [_aac encodeFloat:fbuf count:mono.count];
+        }
+        free(fbuf);
     }
 
     // 线性抽点重采样到目标采样率。

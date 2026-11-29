@@ -65,6 +65,9 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSTimeInterval capWindowStart;
 @property (nonatomic, assign) NSUInteger encCount;
 @property (nonatomic, assign) NSTimeInterval encWindowStart;
+@property (nonatomic, assign) NSUInteger encStatFrames;
+@property (nonatomic, assign) double encTotalMs;
+@property (nonatomic, assign) double encMaxMs;
 @end
 
 @implementation CameraCapture
@@ -159,6 +162,20 @@ static NSTimeInterval MonoNow(void) {
 
 - (double)captureFps { return [self fpsForCount:&_capCount start:&_capWindowStart]; }
 - (double)encodeFps { return [self fpsForCount:&_encCount start:&_encWindowStart]; }
+
+- (double)encodeAvgMs {
+    [_statsLock lock];
+    double avg = _encStatFrames > 0 ? _encTotalMs / (double)_encStatFrames : 0;
+    [_statsLock unlock];
+    return avg;
+}
+
+- (double)encodeMaxMs {
+    [_statsLock lock];
+    double m = _encMaxMs;
+    [_statsLock unlock];
+    return m;
+}
 
 - (NSTimeInterval)frameAge {
     Frame *f = _store.latestFrame;
@@ -518,7 +535,14 @@ static NSTimeInterval MonoNow(void) {
             }
             if (_h264) {
                 [self bumpStat:&_encCount start:&_encWindowStart];
+                NSTimeInterval et0 = MonoNow();
                 [_h264 encodeSampleBuffer:sb];
+                double edMs = (MonoNow() - et0) * 1000.0;
+                [_statsLock lock];
+                _encStatFrames++;
+                _encTotalMs += edMs;
+                if (edMs > _encMaxMs) _encMaxMs = edMs;
+                [_statsLock unlock];
             }
 
             // JPEG 快照降频：每 3 帧送一张到独立快照队列异步编码，

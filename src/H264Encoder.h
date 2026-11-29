@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
                      error:(NSError **)err;
 
 - (void)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer;
+/// 请求下一帧编码为 IDR 关键帧（新会话接入时调用，缩短花屏等待）。
+- (void)requestKeyFrame;
 - (void)invalidate;
 
 @end

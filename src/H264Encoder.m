@@ -82,6 +82,8 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CAVLC);
+    // 新会话首帧强制 IDR，避免客户端从旧参考帧状态接到新档位码流导致花屏。
+    _forceKeyNext = YES;
     return YES;
 }
 

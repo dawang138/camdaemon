@@ -142,15 +142,17 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
 - (void)startStreaming {
     if (_active) return;
     _active = YES;
-    __weak typeof(self) wself = self;
+    __weak __typeof__(self) wself = self;
     if (_videoClientPort > 0) {
         _videoObserver = [_mediaStore addVideoObserver:^(VideoSample *s) {
-            [wself sendH264Nal:s.nal isKey:s.isKey pts:s.pts];
+            __strong __typeof__(wself) ss = wself;
+            if (ss) [ss sendH264Nal:s.nal isKey:s.isKey pts:s.pts];
         }];
     }
     if (_audioClientPort > 0) {
         _audioObserver = [_mediaStore addAudioObserver:^(AudioSample *s) {
-            [wself sendAac:s.aac pts:s.pts];
+            __strong __typeof__(wself) ss = wself;
+            if (ss) [ss sendAac:s.aac pts:s.pts];
         }];
     }
 }

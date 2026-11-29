@@ -354,25 +354,33 @@ static NSTimeInterval MonoNow(void) {
     _videoDevice = device;
     _maxZoom = device.maxAvailableVideoZoomFactor;
 
-    // 按目标帧率约束采集帧间隔；sessionPreset 已选定分辨率族，默认 format 若支持目标帧率
-    // 即可升到高帧。诊断日志遍历各格式帧率范围，供真机核对可选档位。
+    // 按目标帧率约束采集格式与帧间隔。遍历 formats 找支持目标帧率的格式；
+    // AVFoundation 在格式不支持该帧率间隔时会抛 NSException，注入环境下会 abort，
+    // 因此整段用 @try/@catch 兜底，被拒绝则回退系统默认格式/帧率。
     int targetFps = MAX(1, _curFps);
     NSError *fpsErr = nil;
     if ([device lockForConfiguration:&fpsErr]) {
         NSMutableArray<NSString *> *rangeLog = [NSMutableArray array];
+        AVCaptureDeviceFormat *picked = nil;
         for (NSUInteger i = 0; i < device.formats.count; i++) {
             AVCaptureDeviceFormat *fmt = device.formats[i];
             NSMutableArray<NSString *> *ranges = [NSMutableArray array];
             for (AVFrameRateRange *r in fmt.videoSupportedFrameRateRanges) {
                 [ranges addObject:[NSString stringWithFormat:@"%.0f~%.0f", r.minFrameRate, r.maxFrameRate]];
+                if (r.maxFrameRate >= targetFps) { picked = picked ?: fmt; }
             }
             [rangeLog addObject:[NSString stringWithFormat:@"#%lu[%@]",
                                  (unsigned long)i, [ranges componentsJoinedByString:@","]]];
         }
         SBDebug(@"[camdaemon] 后置 formats 帧率: %@", [rangeLog componentsJoinedByString:@" "]);
 
-        device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
-        device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
+        @try {
+            if (picked) device.activeFormat = picked;
+            device.activeVideoMinFrameDuration = CMTimeMake(1, targetFps);
+            device.activeVideoMaxFrameDuration = CMTimeMake(1, targetFps);
+        } @catch (NSException *e) {
+            SBDebug(@"[camdaemon] 帧率/格式设置被拒绝，回退默认: %@", e.reason);
+        }
         [device unlockForConfiguration];
     } else {
         SBDebug(@"[camdaemon] 帧率约束锁定失败: %@", fpsErr.localizedDescription);

@@ -35,4 +35,8 @@
 - (CGFloat)currentZoomFactor;
 - (CGFloat)maxZoomFactor;
 
+/// 分层帧率诊断：采集回调 fps / 实际喂给编码器 fps。
+- (double)captureFps;
+- (double)encodeFps;
+
 @end

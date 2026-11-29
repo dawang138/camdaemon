@@ -211,8 +211,9 @@ static NSString *const kBoundary = @"camdaemonframe";
     BOOL hasAudio  = json[@"audioOn"]  != nil;
     BOOL hasQuality = json[@"quality"] != nil;
     BOOL hasZoom   = json[@"zoom"]    != nil;
-    if (!json || (!hasAudio && !hasQuality && !hasZoom)) {
-        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL hasResume = json[@"resume"]   != nil;
+    if (!json || (!hasAudio && !hasQuality && !hasZoom && !hasResume)) {
+        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom/resume\"}" dataUsingEncoding:NSUTF8StringEncoding];
         [self sendStatus:400 reason:@"Bad Request" contentType:@"application/json" body:err fd:fd];
         return;
     }
@@ -233,11 +234,16 @@ static NSString *const kBoundary = @"camdaemonframe";
         zoom = [json[@"zoom"] doubleValue];
         if (self.zoomSetter) self.zoomSetter(zoom);
     }
+    if (hasResume) {
+        if (self.resumeSetter) self.resumeSetter();
+    }
 
+    BOOL occupied = self.occupiedRead ? self.occupiedRead() : NO;
     NSDictionary *resp = @{
         @"audioOn": @(on),
         @"quality": quality ?: @"720",
-        @"zoom": @(zoom)
+        @"zoom": @(zoom),
+        @"occupied": @(occupied)
     };
     NSData *respBody = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];
     [self sendStatus:200 reason:@"OK" contentType:@"application/json" body:respBody fd:fd];

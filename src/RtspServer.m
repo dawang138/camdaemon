@@ -440,8 +440,8 @@ static void writeRtpHeader(uint8_t *h, uint8_t marker, uint8_t pt,
     if (_mediaStore.pps) pps = [_mediaStore.pps base64EncodedStringWithOptions:0];
     NSString *paramSets = (sps.length && pps.length) ? [NSString stringWithFormat:@"%@,%@", sps, pps] : @"";
 
-    // AAC-LC 44100 mono AudioSpecificConfig（联调用 ffprobe 核对 config）
-    NSString *aacConfig = @"1210";
+    // AAC-LC 44100 mono AudioSpecificConfig：objectType=2, freqIndex=4(44100), channelConfig=1(mono) -> 1208
+    NSString *aacConfig = @"1208";
 
     NSMutableString *sdp = [NSMutableString string];
     [sdp appendString:@"v=0\r\n"];

@@ -1,4 +1,11 @@
 #import "MediaStore.h"
+#import <time.h>
+
+static NSTimeInterval MonoNow(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (NSTimeInterval)ts.tv_sec + (NSTimeInterval)ts.tv_nsec / 1.0e9;
+}
 
 @implementation VideoSample
 @end
@@ -14,6 +21,7 @@
     NSMutableDictionary<NSString *, id> *_audioObservers;
     NSData *_sps;
     NSData *_pps;
+    NSTimeInterval _lastVideoMono;
 }
 @end
 
@@ -36,6 +44,7 @@
     __block NSDictionary *blocks;
     dispatch_sync(_queue, ^{
         _latestVideo = sample;
+        _lastVideoMono = MonoNow();
         blocks = [_videoObservers copy];
     });
     for (id h in blocks.allValues) {
@@ -48,6 +57,13 @@
     __block VideoSample *s = nil;
     dispatch_sync(_queue, ^{ s = _latestVideo; });
     return s;
+}
+
+- (NSTimeInterval)videoSampleAge {
+    __block NSTimeInterval t = 0;
+    dispatch_sync(_queue, ^{ t = _lastVideoMono; });
+    if (t <= 0) return HUGE_VAL;
+    return MonoNow() - t;
 }
 
 - (void)setAudioSample:(AudioSample *)sample {
@@ -98,6 +114,7 @@
         _sps = nil;
         _pps = nil;
         _latestVideo = nil;
+        _lastVideoMono = 0;
     });
 }
 

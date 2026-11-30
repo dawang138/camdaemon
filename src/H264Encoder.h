@@ -20,7 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
                        gop:(int)gop
                      error:(NSError **)err;
 
-- (void)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer;
+/// 提交一帧编码；返回 VT 状态码（0 = 成功），供采集层统计连续失败并自愈重建。
+- (OSStatus)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer;
 /// 请求下一帧编码为 IDR 关键帧（新会话接入时调用，缩短花屏等待）。
 - (void)requestKeyFrame;
 - (void)invalidate;

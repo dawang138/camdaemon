@@ -52,7 +52,7 @@ static BOOL envBool(NSString *key, BOOL fallback) {
     return envBool(@"CAM_AUDIO_ON", YES);
 }
 - (NSTimeInterval)staleThreshold { return envFloat(@"CAM_STALE_SECS", 8.0); }
-- (int)audioSampleRate { return envInt(@"CAM_AUDIO_RATE", 16000); }
+- (int)audioSampleRate { return envInt(@"CAM_AUDIO_RATE", 44100); }
 - (NSString *)quality {
     NSUserDefaults *ud = suiteDefaults();
     NSString *q = [ud stringForKey:@"quality"];

@@ -30,6 +30,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setVideoSample:(VideoSample *)sample;
 - (nullable VideoSample *)latestVideo;
+/// 距最近一个视频编码产物样本的秒数；尚无样本返回 HUGE_VAL。供编码链路陈旧检测。
+- (NSTimeInterval)videoSampleAge;
 - (void)setAudioSample:(AudioSample *)sample;
 - (nullable AudioSample *)latestAudio;
 

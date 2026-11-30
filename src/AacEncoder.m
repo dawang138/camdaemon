@@ -11,7 +11,7 @@
     int _dstRate;
     NSMutableData *_pcm;
     NSUInteger _pending;
-    int64_t _cursor;
+    int64_t _outCursor;  // 输出采样率(dstRate)时钟上的样本号
 }
 - (OSStatus)supplyInput:(UInt32 *)ioNumPackets ioData:(AudioBufferList *)ioData;
 @end
@@ -101,7 +101,6 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
     memmove(_pcm.mutableBytes, buf + take, remaining * sizeof(float));
     _pcm.length = remaining * sizeof(float);
     _pending = remaining;
-    _cursor += take;
     return noErr;
 }
 
@@ -115,7 +114,7 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
 
     UInt32 outPackets = 1;
     AudioStreamPacketDescription pktDesc;
-    int64_t framePts = _cursor;  // 本帧起始样本号
+    int64_t framePts = _outCursor;  // 本帧起始样本号（输出率时钟）
     OSStatus st = AudioConverterFillComplexBuffer(_converter, InputProc, (__bridge void *)self,
                                                   &outPackets, &outAb, &pktDesc);
     if (st != noErr) {
@@ -124,6 +123,7 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
     }
     if (outAb.mBuffers[0].mDataByteSize == 0) return;
     NSData *aac = [NSData dataWithBytes:outBuf length:outAb.mBuffers[0].mDataByteSize];
+    _outCursor += AAC_FRAME_SAMPLES;
     if (self.onAudioSample) self.onAudioSample(aac, framePts);
 }
 
@@ -134,6 +134,7 @@ static OSStatus InputProc(AudioConverterRef converter, UInt32 *ioNumPackets,
     }
     _pcm.length = 0;
     _pending = 0;
+    _outCursor = 0;
 }
 
 @end

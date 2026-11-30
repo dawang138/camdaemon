@@ -24,7 +24,7 @@
 @property (nonatomic, assign, readonly) BOOL audioOn;
 /// 帧陈旧阈值（单调时钟秒数），超过判为陈旧需重建会话。
 @property (nonatomic, assign, readonly) NSTimeInterval staleThreshold;
-/// 音频输出采样率（Hz）。
+/// 音频输出采样率（Hz），与 AAC 输出率一致，默认 44100。
 @property (nonatomic, assign, readonly) int audioSampleRate;
 /// 采集分辨率档位：480 / 720 / 1080 / photo。
 @property (nonatomic, copy, readonly) NSString *quality;

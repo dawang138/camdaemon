@@ -87,10 +87,10 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     return YES;
 }
 
-- (void)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer {
-    if (!_session) return;
+- (OSStatus)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer {
+    if (!_session) return -1;
     CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!pb) return;
+    if (!pb) return -1;
     CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
     CMTime dur = CMSampleBufferGetDuration(sampleBuffer);
 
@@ -105,6 +105,7 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     VTEncodeInfoFlags flags;
     OSStatus st = VTCompressionSessionEncodeFrame(_session, pb, pts, dur, frameProps, NULL, &flags);
     if (st != noErr) SBDebug(@"[h264] encodeFrame st=%d", (int)st);
+    return st;
 }
 
 - (void)requestKeyFrame {

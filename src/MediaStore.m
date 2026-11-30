@@ -1,5 +1,6 @@
 #import "MediaStore.h"
 #import <time.h>
+#import <math.h>
 
 static NSTimeInterval MonoNow(void) {
     struct timespec ts;

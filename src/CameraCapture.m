@@ -74,6 +74,12 @@ static NSTimeInterval MonoNow(void) {
 @property (nonatomic, assign) NSTimeInterval occupiedRebuildAt;
 /// 占位态日志节流时刻（单调时钟）。
 @property (nonatomic, assign) NSTimeInterval occupiedLastLog;
+/// H.264 编码器连续失败次数（编码队列写，statsLock 保护）。
+@property (nonatomic, assign) NSUInteger h264FailStreak;
+/// 最近一次编码器成功提交帧的时刻（单调时钟）。
+@property (nonatomic, assign) NSTimeInterval lastEncodeSuccessMono;
+/// 上次因连续失败重建编码器的时刻（单调时钟），用于重建退避。
+@property (nonatomic, assign) NSTimeInterval lastEncoderRebuildMono;
 @end
 
 @implementation CameraCapture
@@ -281,11 +287,22 @@ static NSTimeInterval MonoNow(void) {
 - (void)rebuildIfStale {
     if (!_session) return;
     if (!_session.isRunning) { [self tryStartRunning]; return; }
-    if ([self isStale]) {
+
+    BOOL stale = [self isStale];
+    // 编码链路静默卡死：采集帧新鲜（JPEG 快照仍在出图），但长时间没有新的 H.264
+    // 产物样本。单看 JPEG 帧龄监控不到这种失效，这里按视频产物时间单独兜一层。
+    NSTimeInterval vAge = [_mediaStore videoSampleAge];
+    BOOL videoStarved = (_gotFrame && !_occupied && isfinite(vAge) && vAge > 3.0);
+
+    if (stale || videoStarved) {
         NSTimeInterval now = MonoNow();
         if (now - _lastRebuildMono > 10.0) {
             _lastRebuildMono = now;
-            SBDebug(@"[camdaemon] 帧陈旧 %.1fs，重建会话", [self frameAge]);
+            if (videoStarved && !stale) {
+                SBDebug(@"[camdaemon] 视频产物陈旧 %.1fs（采集正常），重建会话", vAge);
+            } else {
+                SBDebug(@"[camdaemon] 帧陈旧 %.1fs，重建会话", [self frameAge]);
+            }
             [self rebuildSession];
         }
     }
@@ -463,6 +480,7 @@ static NSTimeInterval MonoNow(void) {
     // 视频编码器只在编码队列访问；重建/停止时用同步屏障清理，避免与 worker 并发。
     void (^teardown)(void) = ^{
         [_h264 invalidate]; _h264 = nil; _h264Ready = NO;
+        _h264FailStreak = 0;
         [_pendingLock lock];
         if (_pendingSample) { CFRelease(_pendingSample); _pendingSample = NULL; }
         _encodeWorkerScheduled = NO;
@@ -599,13 +617,39 @@ static NSTimeInterval MonoNow(void) {
             if (_h264) {
                 [self bumpStat:&_encCount start:&_encWindowStart];
                 NSTimeInterval et0 = MonoNow();
-                [_h264 encodeSampleBuffer:sb];
+                OSStatus est = [_h264 encodeSampleBuffer:sb];
                 double edMs = (MonoNow() - et0) * 1000.0;
+                NSUInteger streak;
+                BOOL shouldRebuild = NO;
                 [_statsLock lock];
                 _encStatFrames++;
                 _encTotalMs += edMs;
                 if (edMs > _encMaxMs) _encMaxMs = edMs;
+                if (est == noErr) {
+                    _h264FailStreak = 0;
+                    _lastEncodeSuccessMono = MonoNow();
+                } else {
+                    _h264FailStreak++;
+                }
+                streak = _h264FailStreak;
+                // 连续 10 帧提交失败判定编码器失效；两次重建间隔至少 8s，避免反复重建死循环。
+                if (est != noErr && streak >= 10 &&
+                    (MonoNow() - _lastEncoderRebuildMono) >= 8.0) {
+                    _h264FailStreak = 0;
+                    _lastEncoderRebuildMono = MonoNow();
+                    shouldRebuild = YES;
+                }
                 [_statsLock unlock];
+
+                if (shouldRebuild) {
+                    SBDebug(@"[camdaemon] 编码器连续失败 st=%d（%lu 次），重建 H264 会话",
+                            (int)est, (unsigned long)streak);
+                    // resetVideoEncoder 内部会在编码队列做同步屏障，不能在编码队列内同步调用，
+                    // 派到代理队列异步销毁失效会话；下一帧由懒建逻辑重新创建编码器。
+                    dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{
+                        [self resetVideoEncoder];
+                    });
+                }
             }
 
             // JPEG 快照降频：每 3 帧送一张到独立快照队列异步编码，

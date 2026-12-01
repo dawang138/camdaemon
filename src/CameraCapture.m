@@ -473,6 +473,16 @@ static NSTimeInterval MonoNow(void) {
     dispatch_async(_delegateQueue ?: dispatch_get_main_queue(), ^{ [self applyZoom]; });
 }
 
+- (void)setBitrate:(int)bps {
+    if (bps < 100000 || bps > 50000000) return;
+    [Config setBitrate:bps];   // 持久化：编码器自愈/重建后仍按此值配置
+    // 编码器只在编码队列访问，热改属性也在该队列进行，避免与编码 worker 并发。
+    dispatch_async(_encodeQueue, ^{
+        if (_h264) [_h264 updateBitrate:bps];
+    });
+    SBDebug(@"[camdaemon] 视频码率 -> %d bps（热切换，不重建会话）", bps);
+}
+
 - (CGFloat)currentZoomFactor { return _videoDevice ? _videoDevice.videoZoomFactor : _config.zoomFactor; }
 - (CGFloat)maxZoomFactor { return _maxZoom > 0 ? _maxZoom : 5.0; }
 

@@ -157,6 +157,7 @@ static NSString *const kBoundary = @"camdaemonframe";
             @"width": @(f.width),
             @"height": @(f.height),
             @"quality": _config.quality,
+            @"bitrate": @(_config.videoBitrate),
             @"zoom": @(self.zoomRead ? self.zoomRead() : 1.0),
             @"maxZoom": @(self.maxZoomRead ? self.maxZoomRead() : 5.0),
             @"lastFrameAt": [self isoDate:f.capturedAt] ?: [NSNull null],
@@ -211,9 +212,10 @@ static NSString *const kBoundary = @"camdaemonframe";
     BOOL hasAudio  = json[@"audioOn"]  != nil;
     BOOL hasQuality = json[@"quality"] != nil;
     BOOL hasZoom   = json[@"zoom"]    != nil;
+    BOOL hasBitrate = json[@"bitrate"] != nil;
     BOOL hasResume = json[@"resume"]   != nil;
-    if (!json || (!hasAudio && !hasQuality && !hasZoom && !hasResume)) {
-        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom/resume\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    if (!json || (!hasAudio && !hasQuality && !hasZoom && !hasBitrate && !hasResume)) {
+        NSData *err = [@"{\"error\":\"missing audioOn/quality/zoom/bitrate/resume\"}" dataUsingEncoding:NSUTF8StringEncoding];
         [self sendStatus:400 reason:@"Bad Request" contentType:@"application/json" body:err fd:fd];
         return;
     }
@@ -221,6 +223,7 @@ static NSString *const kBoundary = @"camdaemonframe";
     BOOL on = _config.audioOn;
     NSString *quality = _config.quality;
     CGFloat zoom = self.zoomRead ? self.zoomRead() : _config.zoomFactor;
+    int bps = _config.videoBitrate;
 
     if (hasAudio) {
         on = [json[@"audioOn"] boolValue];
@@ -234,6 +237,14 @@ static NSString *const kBoundary = @"camdaemonframe";
         zoom = [json[@"zoom"] doubleValue];
         if (self.zoomSetter) self.zoomSetter(zoom);
     }
+    if (hasBitrate) {
+        int asked = [json[@"bitrate"] intValue];
+        // 合理范围保护，避免异常值导致编码器行为不可控。
+        if (asked >= 100000 && asked <= 50000000) {
+            bps = asked;
+            if (self.bitrateSetter) self.bitrateSetter(bps);
+        }
+    }
     if (hasResume) {
         if (self.resumeSetter) self.resumeSetter();
     }
@@ -243,6 +254,7 @@ static NSString *const kBoundary = @"camdaemonframe";
         @"audioOn": @(on),
         @"quality": quality ?: @"720",
         @"zoom": @(zoom),
+        @"bitrate": @(bps),
         @"occupied": @(occupied)
     };
     NSData *respBody = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];

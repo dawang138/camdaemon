@@ -34,7 +34,7 @@
 /// RTSP 媒体面端口与路径。
 @property (nonatomic, assign, readonly) int rtspPort;
 @property (nonatomic, copy, readonly) NSString *rtspPath;
-/// 视频编码：帧率、码率(bps)、Profile(baseline/main)、GOP 关键帧间隔。
+/// 视频编码：帧率、码率(bps，可运行时热切换并持久化)、Profile(baseline/main)、GOP 关键帧间隔。
 @property (nonatomic, assign, readonly) int videoFps;
 @property (nonatomic, assign, readonly) int videoBitrate;
 @property (nonatomic, copy, readonly) NSString *videoProfile;
@@ -54,5 +54,7 @@
 + (void)setQuality:(NSString *)quality;
 /// 持久化变焦系数。
 + (void)setZoomFactor:(CGFloat)zoom;
+/// 持久化视频码率（bps），运行时热切换；编码器自愈重建后仍按此值配置。
++ (void)setBitrate:(int)bps;
 
 @end

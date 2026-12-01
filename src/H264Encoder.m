@@ -81,7 +81,11 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef)@(gop));
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
     VTSessionSetProperty(_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
-    VTSessionSetProperty(_session, kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CAVLC);
+    // main profile 启用 CABAC（同码率压缩效率更高、细节更好）；baseline 仍用 CAVLC。
+    CFStringRef entropyMode = CFStringCompare((__bridge CFStringRef)profile, CFSTR("main"), 0) == 0
+        ? kVTH264EntropyMode_CABAC
+        : kVTH264EntropyMode_CAVLC;
+    VTSessionSetProperty(_session, kVTCompressionPropertyKey_H264EntropyMode, entropyMode);
     // 新会话首帧强制 IDR，避免客户端从旧参考帧状态接到新档位码流导致花屏。
     _forceKeyNext = YES;
     return YES;

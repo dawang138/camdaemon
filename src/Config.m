@@ -68,8 +68,8 @@ static BOOL envBool(NSString *key, BOOL fallback) {
 - (int)rtspPort { return envInt(@"CAM_RTSP_PORT", 8554); }
 - (NSString *)rtspPath { return envStr(@"CAM_RTSP_PATH", @"/cam"); }
 - (int)videoFps { return envInt(@"CAM_VIDEO_FPS", 30); }
-- (int)videoBitrate { return envInt(@"CAM_VIDEO_BITRATE", 2500000); }
-- (NSString *)videoProfile { return envStr(@"CAM_VIDEO_PROFILE", @"baseline"); }
+- (int)videoBitrate { return envInt(@"CAM_VIDEO_BITRATE", 6000000); }
+- (NSString *)videoProfile { return envStr(@"CAM_VIDEO_PROFILE", @"main"); }
 - (int)gop { return envInt(@"CAM_GOP", 40); }
 - (int)aacSampleRate { return envInt(@"CAM_AAC_RATE", 44100); }
 - (int)aacBitrate { return envInt(@"CAM_AAC_BITRATE", 32000); }

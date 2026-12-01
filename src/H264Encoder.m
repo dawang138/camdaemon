@@ -116,6 +116,15 @@ static void OutputCallback(void *refCon, void *srcRefCon, OSStatus status,
     _forceKeyNext = YES;
 }
 
+- (OSStatus)updateBitrate:(int)bps {
+    if (!_session) return -1;
+    // 仅改 AverageBitRate，编码器与采集会话均不重建，推流不中断、不产生花屏。
+    OSStatus st = VTSessionSetProperty(_session, kVTCompressionPropertyKey_AverageBitRate,
+                                       (__bridge CFTypeRef)@(bps));
+    if (st != noErr) SBDebug(@"[h264] updateBitrate failed st=%d bps=%d", (int)st, bps);
+    return st;
+}
+
 - (void)handleEncoded:(CMSampleBufferRef)sb {
     BOOL isSync = YES;
     CFArrayRef atts = CMSampleBufferGetSampleAttachmentsArray(sb, false);

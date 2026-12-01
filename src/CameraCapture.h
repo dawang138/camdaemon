@@ -31,6 +31,8 @@
 - (void)setQuality:(NSString *)quality;
 /// 运行时设置手机端变焦系数（数码裁切），不重建会话。
 - (void)setZoomFactor:(CGFloat)zoom;
+/// 运行时热切换视频码率（bps），不重建会话、不中断推流；同时持久化。
+- (void)setBitrate:(int)bps;
 /// 当前变焦系数与设备支持的最大变焦。
 - (CGFloat)currentZoomFactor;
 - (CGFloat)maxZoomFactor;

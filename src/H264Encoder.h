@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (OSStatus)encodeSampleBuffer:(CMSampleBufferRef)sampleBuffer;
 /// 请求下一帧编码为 IDR 关键帧（新会话接入时调用，缩短花屏等待）。
 - (void)requestKeyFrame;
+/// 运行时热改码率（bps）：不重建编码器、不中断推流，VT 平滑生效；返回状态码。
+- (OSStatus)updateBitrate:(int)bps;
 - (void)invalidate;
 
 @end
